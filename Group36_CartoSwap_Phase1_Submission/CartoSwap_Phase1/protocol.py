@@ -23,6 +23,7 @@ TYPE_NAMES = ["INIT", "PEER_LIST", "PEER_HEARTBEAT", "CHUNK_BITMAP",
               "CHUNK_REQ", "CHUNK_DATA", "MAP_COMPLETE"]
 FLAG_RETX = 0x01              # el packet da e3adet ersal
 FLAG_REPLY = 0x02             # el HEARTBEAT da rad 3ala ping
+FLAG_DELTA = 0x04             # el CHUNK_BITMAP da delta: feeh bas el chunks elly etzabatet gdeed (Phase 2)
 
 # ===== constants el project =====
 SERVER_ID = 0
@@ -30,6 +31,7 @@ SERVER_PORT = 9000
 NUM_CHUNKS = 256              # 4096 khana fel map / 16 khana fel chunk
 CHUNK_SIZE = 48               # 16 khana x 3 byte
 NUM_CLIENTS = 4
+BITMAP_SIZE = NUM_CHUNKS // 8   # 32 byte
 SLICE_SIZE = NUM_CHUNKS // NUM_CLIENTS       # kam chunk el server beyseedhom lekol client (64)
 CHUNK_TTL = 0.5               # el wa2t (b el sanya) el nestanah ba3deh nes2al tani (500 ms)
 SERVER_RATE_KBPS = 50         # el server mamnoo3 yeb3at aktar men 50 kbps
@@ -41,6 +43,38 @@ Message = namedtuple("Message", "version type flags seq peer_id payload")
 # byet7awwel raqm el no3 le esmo el maktoob 3ashan el log yeb2a mafhoom.
 def type_name(t):
     return TYPE_NAMES[t] if 0 <= t < len(TYPE_NAMES) else "TYPE%d" % t
+
+
+# ===== validation lel payload =====
+# el RFC (3.4) beyeqool kol no3 leh hagm sabet. payload_ok beyraga3 True law el hagm sa7ee7 lel no3 da (mesh beyeghayyar unpack).
+def payload_ok(msg):
+    n = len(msg.payload)
+    t = msg.type
+    if t == INIT:
+        return n in (2, 4)
+    if t == PEER_LIST:
+        return n >= 3 and n == 3 + 8 * msg.payload[2]
+    if t in (PEER_HEARTBEAT, MAP_COMPLETE):
+        return n == 0
+    if t == CHUNK_BITMAP:
+        return n == BITMAP_SIZE
+    if t == CHUNK_REQ:
+        return n == 2
+    if t == CHUNK_DATA:
+        return n == 2 + CHUNK_SIZE
+    return False
+
+
+def is_retx(msg):
+    return bool(msg.flags & FLAG_RETX)
+
+
+def is_reply(msg):
+    return bool(msg.flags & FLAG_REPLY)
+
+
+def is_delta(msg):
+    return bool(msg.flags & FLAG_DELTA)
 
 
 # ===== pack / unpack =====
@@ -72,12 +106,22 @@ def unpack(data):
 # ===== el payload helpers =====
 # el payload hwa "el gawab" gowwa el envelope, w kol no3 resala leh shakl.
 # kol no3 leh dalet betgahhez el bytes (..._payload) w dalet betefta7o (parse_...).
-def init_payload(listen_port):
-    return struct.pack("!H", listen_port)
+# want_id = 0 ma3nah "edeeni ay ID" (nafs Phase 1, 2 byte bas). law want_id 1..4 el payload beyeb2a 4 byte,
+# 3ashan el netem scenarios te3raf teklem "Client 1" w "Client 2" mazbout (Phase 2).
+def init_payload(listen_port, want_id=0):
+    if want_id == 0:
+        return struct.pack("!H", listen_port)
+    return struct.pack("!HH", listen_port, want_id)
 
 
 def parse_init(payload):
-    return struct.unpack("!H", payload)[0]
+    return struct.unpack("!H", payload[:2])[0]
+
+
+def parse_init_ex(payload):
+    port = struct.unpack("!H", payload[:2])[0]
+    want_id = struct.unpack("!H", payload[2:4])[0] if len(payload) == 4 else 0
+    return port, want_id
 
 
 def peer_list_payload(your_id, peers):
@@ -118,7 +162,19 @@ def bitmap_pack(have):
 
 
 def bitmap_unpack(raw):
+    if len(raw) != BITMAP_SIZE:
+        raise ValueError("bitmap must be %d bytes" % BITMAP_SIZE)
     return {i for i in range(NUM_CHUNKS) if raw[i // 8] & (1 << (i % 8))}
+
+
+# delta bitmap (Phase 2): nafs el 32 byte bas feeh el chunks el gdeeda (new - old), w el packet beyetb3at b FLAG_DELTA.
+# el mosta2bel beyeb3mel merge (OR) ma3 elly kan ye3rafo, fa law delta etdaya3et el bitmap el kamla el gaya te3awwed.
+def bitmap_delta(old_have, new_have):
+    return bitmap_pack(set(new_have) - set(old_have))
+
+
+def bitmap_merge(known_have, payload):
+    return set(known_have) | bitmap_unpack(payload)
 
 
 # ===== el chunks el sabta =====
