@@ -25,6 +25,11 @@ FLAG_RETX = 0x01              # el packet da e3adet ersal
 FLAG_REPLY = 0x02             # el HEARTBEAT da rad 3ala ping
 FLAG_DELTA = 0x04             # el CHUNK_BITMAP da delta: feeh bas el chunks elly etzabatet gdeed (Phase 2)
 
+# ===== el clock =====
+# clock wa7ed bas lel project kolo: kol el files btestakhdem p.now() (mesh time.monotonic aw time.time),
+# 3ashan ma7ad yekhalat bein clocks bel ghalat. el RTT w el PacketLog w el timers kolohom beyestakhdemoh.
+now = time.perf_counter
+
 # ===== constants el project =====
 SERVER_ID = 0
 SERVER_PORT = 9000
@@ -54,8 +59,10 @@ def payload_ok(msg):
         return n in (2, 4)
     if t == PEER_LIST:
         return n >= 3 and n == 3 + 8 * msg.payload[2]
-    if t in (PEER_HEARTBEAT, MAP_COMPLETE):
-        return n == 0
+    if t == PEER_HEARTBEAT:
+        return n == 8
+    if t == MAP_COMPLETE:
+        return n == 4
     if t == CHUNK_BITMAP:
         return n == BITMAP_SIZE
     if t == CHUNK_REQ:
@@ -122,6 +129,29 @@ def parse_init_ex(payload):
     port = struct.unpack("!H", payload[:2])[0]
     want_id = struct.unpack("!H", payload[2:4])[0] if len(payload) == 4 else 0
     return port, want_id
+
+
+# HEARTBEAT (Phase 2): el payload 8 byte = el wa2t elly el ba3at ba3at feeh (microseconds, "!Q").
+# el mosta2bel beyrod b nafs el payload w FLAG_REPLY, fa el ba3at yeheseb RTT = delta wa2tuh hwa (mesh lazem el sa3at tkoon mazbouta).
+def heartbeat_payload(ts_us):
+    return struct.pack("!Q", ts_us)
+
+
+def parse_heartbeat(payload):
+    return struct.unpack("!Q", payload)[0]
+
+
+def now_us():
+    return int(now() * 1_000_000)
+
+
+# MAP_COMPLETE (Phase 2): el payload 4 byte = el wa2t elly el client khalas feeh el map kolo (milliseconds, "!I").
+def map_complete_payload(elapsed_ms):
+    return struct.pack("!I", min(int(elapsed_ms), 0xFFFFFFFF))
+
+
+def parse_map_complete(payload):
+    return struct.unpack("!I", payload)[0]
 
 
 def peer_list_payload(your_id, peers):
@@ -200,7 +230,7 @@ class PacketLog:
     HEADER = "time_ms,epoch_s,dir,type,seq,peer_id,flags,payload_len,bytes,remote,note\n"
 
     def __init__(self, path):
-        self.t0 = time.monotonic()
+        self.t0 = now()
         self.f = open(path, "w", buffering=1, newline="")
         self.f.write(self.HEADER)
 
@@ -212,7 +242,7 @@ class PacketLog:
             row = (direction, type_name(msg.type), msg.seq, msg.peer_id,
                    msg.flags, len(msg.payload), len(data))
         self.f.write("%.3f,%.6f,%s,%s,%s,%s,%s,%s,%s,%s:%s,%s\n" % (
-            (time.monotonic() - self.t0) * 1000.0, time.time(),
+            (now() - self.t0) * 1000.0, time.time(),
             row[0], row[1], row[2], row[3], row[4], row[5], row[6],
             remote[0], remote[1], note))
 
