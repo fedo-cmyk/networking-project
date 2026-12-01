@@ -10,7 +10,7 @@ import protocol as p
 HOST = '0.0.0.0'
 NETWORK_OVERHEAD = 28
 RATE_BYTES_PER_SEC = 6000
-PEER_TIMEOUT = 2.5
+PEER_TIMEOUT = 3.0
 RECV_TIMEOUT = 0.25
 
 
@@ -55,7 +55,7 @@ def main():
     def send(kind, payload, destination, flags=0, note=''):
         nonlocal seq, next_send_time
 
-        seq += 1
+        seq = (seq + 1) & 0xFFFFFFFF
         packet = p.pack(kind, seq, p.SERVER_ID, payload, flags)
         total_size = len(packet) + NETWORK_OVERHEAD
 
@@ -93,19 +93,18 @@ def main():
         for pid in dead:
             addr = peers.pop(pid, None)
             last_seen.pop(pid, None)
+            if addr is not None:
+                ids_by_address.pop(addr, None)
             print(f'Removed dead peer {pid} ({addr})', flush=True)
 
     def touch_peer(peer_id, address):
-        if peers.get(peer_id) not in (None, address):
-            return False
         peers[peer_id] = address
         ids_by_address[address] = peer_id
         last_seen[peer_id] = p.now()
-        return True
 
     def resolve_peer_id(source, claimed_id):
         pid = ids_by_address.get(source)
-        if pid is not None and peers.get(pid) in (None, source):
+        if pid is not None:
             return pid
         if claimed_id in peers and peers[claimed_id][0] == source[0]:
             return claimed_id
@@ -137,10 +136,10 @@ def main():
                 prune_dead_peers()
                 listen_port, want_id = p.parse_init_ex(msg.payload)
                 address = (source[0], listen_port)
+                is_new = address not in ids_by_address
 
-                existing_id = ids_by_address.get(address)
-                if existing_id is not None and peers.get(existing_id) in (None, address):
-                    peer_id = existing_id
+                if not is_new:
+                    peer_id = ids_by_address[address]
                 else:
                     if 1 <= want_id <= p.NUM_CLIENTS and want_id not in peers:
                         peer_id = want_id
@@ -162,15 +161,16 @@ def main():
                     source
                 )
 
-                print(
-                    f'INIT from {address} assigned peer {peer_id}',
-                    flush=True
-                )
+                if is_new:
+                    print(
+                        f'INIT from {address} assigned peer {peer_id}',
+                        flush=True
+                    )
 
             elif msg.type == p.PEER_HEARTBEAT:
                 peer_id = resolve_peer_id(source, msg.peer_id)
                 if peer_id is not None:
-                    touch_peer(peer_id, peers.get(peer_id, source))
+                    touch_peer(peer_id, peers[peer_id])
 
                 if not p.is_reply(msg):
                     send(
@@ -186,7 +186,7 @@ def main():
                     print(f'Unregistered request from {source}', flush=True)
                     continue
 
-                touch_peer(peer_id, peers.get(peer_id, source))
+                touch_peer(peer_id, peers[peer_id])
                 chunk_id = p.parse_chunk_id(msg.payload)
 
                 if not 0 <= chunk_id < p.NUM_CHUNKS:
@@ -210,7 +210,7 @@ def main():
                     print(f'Unregistered MAP_COMPLETE from {source}', flush=True)
                     continue
 
-                touch_peer(peer_id, peers.get(peer_id, source))
+                touch_peer(peer_id, peers[peer_id])
                 elapsed_ms = p.parse_map_complete(msg.payload)
 
                 if peer_id not in completed:
@@ -221,18 +221,10 @@ def main():
                         flush=True
                     )
 
-                if not p.is_reply(msg):
-                    send(
-                        p.MAP_COMPLETE,
-                        msg.payload,
-                        source,
-                        flags=p.FLAG_REPLY
-                    )
-
             else:
                 peer_id = resolve_peer_id(source, msg.peer_id)
                 if peer_id is not None:
-                    touch_peer(peer_id, peers.get(peer_id, source))
+                    touch_peer(peer_id, peers[peer_id])
                 print(
                     f'Ignoring unsupported message {p.type_name(msg.type)}',
                     flush=True
