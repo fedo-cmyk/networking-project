@@ -1,0 +1,100 @@
+CartoSwap Phase 2 client and metrics
+
+From this directory, start server.py and run one client per terminal:
+
+  python client.py 1 --full-map
+  python client.py 2 --full-map
+  python client.py 3 --full-map
+  python client.py 4 --full-map
+
+The full-map option keeps the Phase 1 seed-only command and baseline script
+usable. With a tracker that supports four-byte INIT, add --request-peer-id to
+pin IDs to the instance numbers. --server-host selects a remote tracker.
+--log-dir and --output-dir select separate directories for each run.
+
+Procedures and reliability for the Mini-RFC
+
+The client joins with INIT and periodically refreshes its registry using the
+same socket. It accepts a newer PEER_LIST from the server, learns peer endpoints,
+and starts requesting its assigned seed slice. When other peers advertise
+chunks, it downloads those chunks concurrently and serves verified chunks from
+its local store. It sends full bitmaps every 750 ms and batches additions into
+delta bitmaps every 100 ms when there are changes. Both carry the existing
+32-byte wire format. Availability bits accumulate for each endpoint, and full
+bitmaps repair lost deltas. A peer address change starts a fresh availability
+record.
+
+Heartbeat echo timestamps are 8-byte monotonic microsecond values. The client
+matches a reply to the currently outstanding probe and measures RTT on its own
+clock. Sources are ranked by prior attempts for that chunk, then by smoothed
+RTT in milliseconds plus 500 times the smoothed heartbeat-loss fraction. A
+peer silent for 3 seconds is excluded from scheduling until heard again.
+
+The default window is four outstanding chunks. Each request has a 500 ms
+timer. Expiry sets RETX on the next request, with preference for an alternate
+advertising peer that has seen fewer attempts. When offers are unavailable or
+peer attempts repeatedly time out, the client can ask the server for the
+missing chunk. New off-slice chunks with no offers can use the server after
+4 seconds. The default limits are 10 attempts per chunk and 30 seconds to
+assemble the map. Reordered replies from a previously requested endpoint can
+satisfy a chunk. Invalid source, size, or content is discarded. A verified
+duplicate increments a counter without affecting assembly. The 12-byte header,
+payload formats, and 1,200-byte datagram cap come from protocol.py.
+
+On receiving its last verified chunk, the client assembles in chunk-ID order
+and reports MAP_COMPLETE to the tracker and peers with elapsed milliseconds
+in a 4-byte payload. It repeats the announcement and serves remaining peer
+requests for up to five seconds, or until it has sent at least three
+announcements and heard completion from all three peers.
+
+Measurements and experimental plan
+
+* completion_time_ms runs from the start of the session to the last verified
+  chunk. The join is included. Completion time is blank on incomplete runs.
+* p2p_ratio is unique verified peer chunks divided by all unique verified
+  chunks. A source receives credit only for the first accepted copy.
+* duplicate_chunk_count counts validated repeats from requested endpoints.
+* signaling_overhead_bytes is the sum of transmitted and protocol-valid
+  received control datagrams over the client session, including the period
+  after completion. It includes the 12-byte application header, the
+  applicable payload, and 28 bytes for IPv4/UDP per datagram. CHUNK_DATA
+  datagrams are excluded. Aggregate sender-side bytes across clients when
+  comparing outgoing traffic without counting both ends of a peer exchange.
+* mean_rtt_ms_per_peer is the arithmetic mean across matched heartbeat
+  replies. A missing sample is blank in CSV and null in JSON.
+
+Each client writes a packet CSV, a metrics CSV, a raw RTT CSV, a JSON summary,
+and a verified 12,288-byte map on successful assembly. The JSON records the map
+SHA-256. Test failures retain partial measurements when the client can report
+them. The hard-killed process leaves its packet log and kill-event record.
+
+Reproduction
+
+  python -m unittest -v test_client
+  sudo unshare --net python3 verify_client.py baseline ./evidence/baseline/run1
+  sudo unshare --net python3 verify_client.py moderate-loss ./evidence/moderate-loss/run1
+  sudo unshare --net python3 verify_client.py asymmetric-delay ./evidence/asymmetric-delay/run1
+  sudo unshare --net python3 verify_client.py peer-churn ./evidence/peer-churn/run1
+
+The scenario runner requires Linux or WSL with iproute2, netem and tcpdump. The
+new namespace contains all traffic and is discarded after each run. Repeat
+each command with fresh output directories run2 through run5. Delay applies
+to outgoing UDP from Clients 1 and 2. The churn runner issues SIGKILL after
+Client 2 verifies exactly 128 of 256 chunks. Each run records the tc commands,
+queue counters, packet capture, packet and console logs, raw result CSVs, and
+an acceptance record.
+
+Tracker integration
+
+The bundled tracker currently serves only the requester's seed slice. Full-map
+LAN, loss and delay runs can use it. The churn scenario exposes the additional
+Phase 2 tracker requirement to serve missing chunks outside a surviving
+client's assigned slice. The harness can verify that recovery path using the
+bundled tracker's real pacer with this single rule enabled for the test:
+
+  sudo unshare --net python3 verify_client.py peer-churn ./evidence/churn-fixture/run1 --test-fallback
+
+With the team's integrated tracker, use --server PATH if its script is in a
+different location and add --request-peer-id when the tracker supports it.
+The original Phase 1 tracker does not process MAP_COMPLETE. The fixture
+verifies off-slice fallback, and the captures record completion announcements.
