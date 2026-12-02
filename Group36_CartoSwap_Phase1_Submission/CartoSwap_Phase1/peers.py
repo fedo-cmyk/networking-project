@@ -23,10 +23,12 @@ class PeerInfo :
         self.pending = {}                # ping timestamp (us) -> time sent
         self.outcomes = []               # last results: True = answered, False = lost
         self.missed = 0                  # lost heartbeats in a row
+        self.last_ping_sent = None
         self.pings_sent = 0
         self.replies = 0
         # what it has
         self.bitmap = set()
+        self.bitmap_seq = None
          
 
 class PeerTable:
@@ -40,10 +42,13 @@ class PeerTable:
         
     def add_peer(self, peer_id, addr):
         """From a PEER_LIST, or from a packet sent by an unknown peer."""
-        if peer_id not in self.peers:
-            self.peers[peer_id] = PeerInfo(peer_id, addr, self.now())
-        else:
-            self.peers[peer_id].addr = addr
+        previous = self.peers.get(peer_id)
+        if previous is None or previous.addr != addr:
+            info = PeerInfo(peer_id, addr, self.now())
+            if previous is not None:
+                info.rtt_sum = previous.rtt_sum
+                info.rtt_count = previous.rtt_count
+            self.peers[peer_id] = info
         return self.peers[peer_id]
 
     def knows(self, peer_id):
@@ -131,17 +136,23 @@ class PeerTable:
                 info.alive = False
                 info.pending.clear()
                 info.bitmap = set()      # a dead peer's chunks are not available
+                info.bitmap_seq = None
                 newly_dead.append(pid)
         return newly_dead
 
-    def on_bitmap(self, peer_id, payload, delta=False):
+    def on_bitmap(self, peer_id, payload, delta=False, *, seq=None):
         """Call for a CHUNK_BITMAP. payload = the 32 bytes. delta = p.is_delta(msg).
-        A full bitmap replaces what we know; a delta is merged into it."""
+        A current full bitmap replaces our view. Deltas and older snapshots
+        merge their bits into it."""
         info = self.peers.get(peer_id)
         if info is None:
             return
+        reordered = (seq is not None and info.bitmap_seq is not None and
+                     not 0 < ((seq - info.bitmap_seq) & 0xFFFFFFFF) < 0x80000000)
         have = p.bitmap_unpack(payload)
-        info.bitmap = (info.bitmap | have) if delta else have
+        info.bitmap = (info.bitmap | have) if delta or reordered else have
+        if seq is not None and not reordered:
+            info.bitmap_seq = seq
 
     def add_chunk(self, peer_id, chunk_id):
         """We learned one more chunk of this peer (e.g. it just sent us that chunk)."""

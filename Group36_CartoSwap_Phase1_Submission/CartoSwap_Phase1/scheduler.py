@@ -31,7 +31,7 @@ def owner_of(chunk_id):
 class Scheduler:
     def __init__(self, peer_table, my_id, clock=None, seed=None, start_time=None,
                  window=WINDOW, per_peer_window=PER_PEER_WINDOW,
-                 server_window=SERVER_WINDOW, ttl=p.CHUNK_TTL):
+                 server_window=SERVER_WINDOW, ttl=p.CHUNK_TTL, max_attempts=None):
         if not 1 <= my_id <= p.NUM_CLIENTS:
             raise ValueError("my_id must be 1..%d" % p.NUM_CLIENTS)
         self.table = peer_table
@@ -42,11 +42,13 @@ class Scheduler:
         self.per_peer_window = per_peer_window
         self.server_window = server_window
         self.ttl = ttl
+        self.max_attempts = max_attempts
 
         self.have = {}                    # chunk_id 48 bytes
         self.pending = {}                 # chunk_id Pending
         self.tried = {}                   # chunk_id peers that already failed for it
-        self.requested = set()            # chunks asked for at least once
+        self.requested = {}               # chunk_id -> endpoints asked for it
+        self.attempt_counts = {}          # chunk_id -> total sends
         self.first_seen = {}              # chunk_id when a peer first had it
         self.timeouts_in_row = {}         # peer_id count
         self.choked_until = {}            # peer_id time
@@ -84,7 +86,7 @@ class Scheduler:
     def next_requests(self):    #expire old requests, fill the free slots, get the files needed to sent
         t = self.now()
         self._expire(t)
-        if self.done:
+        if self.done():
             return []
 
         in_flight = {}                    # peer_id -> number of pending requests
@@ -142,13 +144,22 @@ class Scheduler:
         return min((x.expires for x in self.pending.values()), default=None)
 
     def _send(self, cid, peer_id, t):
-        retx = cid in self.requested
-        self.requested.add(cid)
+        attempts = self.attempt_counts.get(cid, 0)
+        if self.max_attempts is not None and attempts >= self.max_attempts:
+            raise TimeoutError(f"chunk {cid} missing after {attempts} attempts")
+        self.attempt_counts[cid] = attempts + 1
+        self.requested.setdefault(cid, set()).add(self._source(peer_id))
+        retx = attempts > 0
         self.pending[cid] = Pending(peer_id, t, t + self.ttl)
         self.stats["requests_sent"] += 1
         if retx:
             self.stats["retransmissions"] += 1
         return Request(cid, peer_id, retx)
+
+    def _source(self, peer_id):
+        if peer_id == p.SERVER_ID:
+            return p.SERVER_ID
+        return peer_id, self.table.addr_of(peer_id)
 
     @staticmethod
     def _score_band(score):     # group similar scores together
@@ -242,6 +253,10 @@ class Scheduler:
         cid = p.parse_chunk_id(payload)
         if cid >= p.NUM_CHUNKS:
             return INVALID
+        if sender_id != p.SERVER_ID and not self.table.knows(sender_id):
+            return INVALID
+        if self._source(sender_id) not in self.requested.get(cid, ()):
+            return INVALID
         data = payload[2:]
         pend = self.pending.get(cid)
 
@@ -272,7 +287,7 @@ class Scheduler:
             self.stats["chunks_from_peers"] += 1
         self.served_by[sender_id] = self.served_by.get(sender_id, 0) + 1
         self.last_progress = self.now()
-        if self.done:
+        if self.done():
             self.completed_at = self.last_progress
             self.pending.clear()
         return NEW
