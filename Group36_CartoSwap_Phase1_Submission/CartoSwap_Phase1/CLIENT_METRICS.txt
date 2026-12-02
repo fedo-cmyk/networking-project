@@ -24,22 +24,25 @@ delta bitmaps every 100 ms when there are changes. Both carry the existing
 bitmaps repair lost deltas. A peer address change starts a fresh availability
 record.
 
-Heartbeat echo timestamps are 8-byte monotonic microsecond values. The client
-matches a reply to the currently outstanding probe and measures RTT on its own
-clock. Sources are ranked by prior attempts for that chunk, then by smoothed
-RTT in milliseconds plus 500 times the smoothed heartbeat-loss fraction. A
-peer silent for 3 seconds is excluded from scheduling until heard again.
+PeerTable in peers.py maintains availability, liveness, and heartbeat RTT and
+loss. Echo timestamps are 8-byte monotonic microsecond values. PeerTable
+starts probes at 500 ms intervals, matches replies to outstanding probes, and
+uses smoothed RTT in milliseconds times (1 + 10 times the recent loss
+fraction) as the peer score. Three missed heartbeats without other valid
+traffic mark a peer dead.
 
-The default window is four outstanding chunks. Each request has a 500 ms
-timer. Expiry sets RETX on the next request, with preference for an alternate
-advertising peer that has seen fewer attempts. When offers are unavailable or
-peer attempts repeatedly time out, the client can ask the server for the
-missing chunk. New off-slice chunks with no offers can use the server after
-4 seconds. The default limits are 10 attempts per chunk and 30 seconds to
-assemble the map. Reordered replies from a previously requested endpoint can
-satisfy a chunk. Invalid source, size, or content is discarded. A verified
-duplicate increments a counter without affecting assembly. The 12-byte header,
-payload formats, and 1,200-byte datagram cap come from protocol.py.
+Scheduler in scheduler.py selects chunks and sources, tracks request expiry,
+verifies data, and assembles the map. Its default window is 16 peer requests
+with a separate three-request server window. It limits requests to each peer
+and favors available chunks from peers with better scores. A 500 ms expiry
+allows another request with RETX set. When an owner dies, the scheduler splits
+fallback work across the survivors. It can also ask the server if an owner
+never joins or the download stalls. The client passes in the per-chunk
+attempt limit (10 by default) and enforces a 30-second download deadline.
+Reordered replies from a previously requested endpoint can satisfy a chunk.
+Invalid source, size, or content is discarded. A verified duplicate increments
+a counter without affecting assembly. The 12-byte header, payload formats, and
+1,200-byte datagram cap come from protocol.py.
 
 On receiving its last verified chunk, the client assembles in chunk-ID order
 and reports MAP_COMPLETE to the tracker and peers with elapsed milliseconds
@@ -86,15 +89,6 @@ an acceptance record.
 
 Tracker integration
 
-The bundled tracker currently serves only the requester's seed slice. Full-map
-LAN, loss and delay runs can use it. The churn scenario exposes the additional
-Phase 2 tracker requirement to serve missing chunks outside a surviving
-client's assigned slice. The harness can verify that recovery path using the
-bundled tracker's real pacer with this single rule enabled for the test:
-
-  sudo unshare --net python3 verify_client.py peer-churn ./evidence/churn-fixture/run1 --test-fallback
-
-With the team's integrated tracker, use --server PATH if its script is in a
-different location and add --request-peer-id when the tracker supports it.
-The original Phase 1 tracker does not process MAP_COMPLETE. The fixture
-verifies off-slice fallback, and the captures record completion announcements.
+The team's bundled tracker handles off-slice fallback and MAP_COMPLETE. Add
+--request-peer-id to the scenario runner to verify the tracker's four-byte
+INIT path, and use --server PATH to run a tracker from another location.

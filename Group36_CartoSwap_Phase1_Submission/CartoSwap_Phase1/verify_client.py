@@ -27,20 +27,12 @@ def churn_worker():
 
     def stop_at_half(client):
         receive(client)
-        if len(client.have) == p.NUM_CHUNKS // 2:
+        if client.scheduler is not None and len(client.scheduler.have) == p.NUM_CHUNKS // 2:
             # Stop at the exact count so the monitor can deliver the hard kill without a race.
             os.kill(os.getpid(), signal.SIGSTOP)
 
     FullMapClient.receive = stop_at_half
     sys.exit(main())
-
-
-def fallback_tracker():
-    import server
-
-    # Use the repository's real tracker and rate limiter with the Phase 2 fallback rule.
-    server.p.slice_of = lambda peer_id: range(p.NUM_CHUNKS)
-    server.main()
 
 
 def setup_network(scenario, root):
@@ -157,10 +149,7 @@ def run(args, root):
                           'udp and (port 9000 or portrange 5001-5004)'], capture_log, processes)
         wait_ready(capture, capture_log, 'listening on')
         server_log = logs / 'server_console.txt'
-        server_entry = [str(args.server)]
-        if args.test_fallback:
-            server_entry = ['-c', 'from verify_client import fallback_tracker; fallback_tracker()']
-        server = launch([sys.executable, '-u', *server_entry, '--log-dir', str(logs)],
+        server = launch([sys.executable, '-u', str(args.server), '--log-dir', str(logs)],
                         server_log, processes)
         wait_ready(server, server_log, 'listening')
         for n in range(1, p.NUM_CLIENTS + 1):
@@ -196,13 +185,8 @@ def main():
     parser.add_argument('output', type=Path, help='new directory for this run')
     parser.add_argument('--server', type=Path, default=HERE / 'server.py')
     parser.add_argument('--request-peer-id', action='store_true')
-    parser.add_argument('--test-fallback', action='store_true',
-                        help='enable all-chunk serving in the legacy tracker for a churn test')
     args = parser.parse_args()
     args.server = args.server.resolve()
-    if args.test_fallback and (args.scenario != 'peer-churn' or args.server != HERE / 'server.py'
-                               or args.request_peer_id):
-        parser.error('--test-fallback requires peer-churn with the bundled Phase 1 server')
     if (sys.platform != 'linux' or os.geteuid() != 0 or
             os.readlink('/proc/self/ns/net') == os.readlink('/proc/1/ns/net')):
         parser.error('run with sudo unshare --net python3 verify_client.py ... on Linux')
