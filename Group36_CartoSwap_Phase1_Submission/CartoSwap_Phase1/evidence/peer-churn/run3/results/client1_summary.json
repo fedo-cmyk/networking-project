@@ -1,0 +1,39 @@
+{
+  "status": "ok",
+  "error": null,
+  "scope": "phase2_full_map",
+  "client_number": 1,
+  "peer_id": 1,
+  "server": [
+    "127.0.0.1",
+    9000
+  ],
+  "listen_port": 5001,
+  "chunks_received": 256,
+  "total_map_chunks": 256,
+  "full_map_complete": true,
+  "bytes_assembled": 12288,
+  "sha256": "418d6e94b934d6b06779610d1e04094dd00978f43c54151b1d84cb4dfb19f5e7",
+  "completion_time_ms": 4895.044,
+  "sent_packets": 682,
+  "received_packets": 625,
+  "invalid_packets": 28,
+  "duplicate_chunk_count": 0,
+  "retransmissions": 42,
+  "server_chunks": 94,
+  "peer_chunks": 162,
+  "p2p_ratio": 0.632812,
+  "signaling_sent_bytes": 25204,
+  "signaling_received_bytes": 17226,
+  "signaling_overhead_bytes": 42430,
+  "mean_rtt_ms_per_peer": {
+    "2": 0.124,
+    "3": 0.194,
+    "4": 0.241
+  },
+  "rtt_samples_per_peer": {
+    "2": 1,
+    "3": 8,
+    "4": 8
+  }
+}

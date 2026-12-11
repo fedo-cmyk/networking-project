@@ -1,0 +1,15 @@
+## baseline
+ip link set lo up
+## moderate-loss
+ip link set lo up
+tc qdisc replace dev lo root netem loss 5%
+## asymmetric-delay
+ip link set lo up
+tc qdisc replace dev lo root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+tc qdisc replace dev lo parent 1:3 handle 30: netem delay 100ms 20ms
+tc filter add dev lo protocol ip parent 1: prio 1 u32 match ip protocol 17 0xff match ip sport 5001 0xffff flowid 1:3
+tc filter add dev lo protocol ip parent 1: prio 1 u32 match ip protocol 17 0xff match ip sport 5002 0xffff flowid 1:3
+## peer-churn
+ip link set lo up
+## cleanup (namespace is discarded after each run; on a real interface use:)
+tc qdisc del dev <IF> root

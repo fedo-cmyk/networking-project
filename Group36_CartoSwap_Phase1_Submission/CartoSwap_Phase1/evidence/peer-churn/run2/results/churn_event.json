@@ -1,0 +1,6 @@
+{
+  "client_number": 2,
+  "threshold_chunks": 128,
+  "observed_chunks_before_kill": 128,
+  "exit_code": -9
+}

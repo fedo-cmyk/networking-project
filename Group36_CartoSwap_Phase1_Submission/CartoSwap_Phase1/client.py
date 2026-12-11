@@ -216,6 +216,8 @@ class Peer:
     rtt_ms: float = 0.0
     loss: float = 0.0
     complete: bool = False
+    pid: int = 0
+    rtt_samples: int = 0
 
     def score(self):
         return self.rtt_ms + 500 * self.loss
@@ -235,6 +237,9 @@ class FullMapClient(ClientConnection):
     FULL_BITMAP_INTERVAL = 0.75
     DELTA_INTERVAL = 0.10
     FALLBACK_GRACE = 4.0
+    RTT_WAIT = 1.5          # wait for a first RTT sample before using a peer
+    SLOW_MARGIN_MS = 30.0   # a peer is slow if its RTT exceeds the best RTT by this much
+    DEFER_SECONDS = 3.0     # how long to leave slow-only chunks to the fast peers
 
     def __init__(self, args):
         super().__init__(args)
@@ -249,6 +254,7 @@ class FullMapClient(ClientConnection):
         self.registry_seq = None
         self.completed = None
         self.completion_announcements = 0
+        self.wanted = {}
 
     def transmit(self, kind, payload, address=None, *, flags=0, retry=False, note=''):
         size = self.send(kind, payload, retry, address=address, flags=flags, note=note)
@@ -278,7 +284,7 @@ class FullMapClient(ClientConnection):
             address = (ip, port)
             peer = self.peers.get(pid)
             if peer is None or peer.address != address:
-                self.peers[pid] = Peer(address, now)
+                self.peers[pid] = Peer(address, now, pid=pid)
                 self.transmit(p.CHUNK_BITMAP, p.bitmap_pack(self.have), address)
         return ''
 
@@ -313,8 +319,15 @@ class FullMapClient(ClientConnection):
         request = self.requests.get(cid)
         counts = request.sources if request else {}
         candidates = [peer for peer in self.peers.values()
-                      if cid in peer.chunks and now - peer.last_seen < self.PEER_TIMEOUT]
+                      if cid in peer.chunks and now - peer.last_seen < self.PEER_TIMEOUT
+                      and (peer.rtt_samples or now - self.started >= self.RTT_WAIT)]
         if candidates:
+            fast_ids, slow_ids, me_fast = self.classify(now)
+            quick = [peer for peer in candidates if peer.pid not in slow_ids]
+            if quick:
+                candidates = quick
+            elif request is None and not self.take_slow(cid, now, fast_ids, me_fast):
+                return None
             best = min(candidates, key=lambda peer: (counts.get(peer.address, 0), peer.score()))
             # Retry a live peer once before spending the seeder's bandwidth on a fallback.
             if counts.get(best.address, 0) <= counts.get(self.server, 0) + 1:
@@ -322,6 +335,25 @@ class FullMapClient(ClientConnection):
         if request is not None or now - self.started >= self.FALLBACK_GRACE:
             return self.server
         return None
+
+    def classify(self, now):
+        live = {pid: peer for pid, peer in self.peers.items()
+                if peer.rtt_samples and now - peer.last_seen < self.PEER_TIMEOUT}
+        if not live:
+            return set(), set(), False
+        best = min(peer.rtt_ms for peer in live.values())
+        slow = {pid for pid, peer in live.items() if peer.rtt_ms > best + self.SLOW_MARGIN_MS}
+        return set(live) - slow, slow, best < self.SLOW_MARGIN_MS
+
+    def take_slow(self, cid, now, fast_ids, me_fast):
+        # A chunk held only by slow peers: fast clients split the work (cid modulo group size),
+        # everyone else waits for a fast peer to hold it, up to DEFER_SECONDS.
+        if now - self.wanted.setdefault(cid, now) >= self.DEFER_SECONDS:
+            return True
+        if not me_fast:
+            return False
+        group = sorted(fast_ids | {self.peer_id})
+        return cid % len(group) == group.index(self.peer_id)
 
     def request_chunk(self, cid, address, now):
         request = self.requests[cid]
@@ -393,6 +425,7 @@ class FullMapClient(ClientConnection):
                 rtt = (p.now_us() - peer.probe) / 1000
                 peer.rtt_ms = 0.8 * peer.rtt_ms + 0.2 * rtt if peer.rtt_ms else rtt
                 peer.loss *= 0.8
+                peer.rtt_samples += 1
                 peer.probe = None
                 self.metrics.heartbeat(msg.peer_id, (now - self.started) * 1000, rtt)
         elif msg.type == p.CHUNK_BITMAP:

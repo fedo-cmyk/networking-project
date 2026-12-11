@@ -1,0 +1,12 @@
+{
+  "scenario": "moderate-loss",
+  "passed": true,
+  "churn_killed": false,
+  "server_peak_kbps": 47.984,
+  "exit_codes": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

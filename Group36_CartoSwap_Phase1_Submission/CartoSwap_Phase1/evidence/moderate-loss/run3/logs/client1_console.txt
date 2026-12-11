@@ -1,0 +1,18 @@
+client 1: joined as peer 1
+client 1: timeout chunk 23 from ('127.0.0.1', 9000); retry to ('127.0.0.1', 9000)
+client 1: timeout chunk 198 from ('127.0.0.1', 5004); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 199 from ('127.0.0.1', 5004); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 69 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 70 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 58 from ('127.0.0.1', 9000); retry to ('127.0.0.1', 9000)
+client 1: timeout chunk 86 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 90 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 1: timeout chunk 201 from ('127.0.0.1', 5004); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 181 from ('127.0.0.1', 5003); retry to ('127.0.0.1', 5003)
+client 1: timeout chunk 117 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 225 from ('127.0.0.1', 5004); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 186 from ('127.0.0.1', 5003); retry to ('127.0.0.1', 5002)
+client 1: timeout chunk 238 from ('127.0.0.1', 5004); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 239 from ('127.0.0.1', 5004); retry to ('127.0.0.1', 5004)
+client 1: timeout chunk 251 from ('127.0.0.1', 9000); retry to ('127.0.0.1', 5003)
+client 1: 256/256 chunks verified in 5139 ms; 169 via peers

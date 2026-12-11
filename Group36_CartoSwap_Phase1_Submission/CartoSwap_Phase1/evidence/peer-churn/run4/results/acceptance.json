@@ -1,0 +1,12 @@
+{
+  "scenario": "peer-churn",
+  "passed": true,
+  "churn_killed": true,
+  "server_peak_kbps": 48.12,
+  "exit_codes": [
+    0,
+    -9,
+    0,
+    0
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "scenario": "asymmetric-delay",
+  "passed": true,
+  "churn_killed": false,
+  "server_peak_kbps": 48.136,
+  "exit_codes": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

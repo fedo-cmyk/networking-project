@@ -1,0 +1,2 @@
+ip link set lo up
+tc qdisc replace dev lo root netem loss 5%

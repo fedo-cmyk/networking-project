@@ -1,0 +1,4 @@
+client_number,peer_id,status,error,completion_time_ms,chunks_received,server_chunks,peer_chunks,p2p_ratio,duplicate_chunk_count,signaling_overhead_bytes,signaling_sent_bytes,signaling_received_bytes,retransmissions,invalid_packets,peer1_mean_rtt_ms,peer1_rtt_samples,peer2_mean_rtt_ms,peer2_rtt_samples,peer3_mean_rtt_ms,peer3_rtt_samples,peer4_mean_rtt_ms,peer4_rtt_samples
+1,1,ok,,4996.486,256,94,162,0.632812,0,42880,25600,17280,36,27,,,0.556,1,0.381,8,0.483,8
+3,3,ok,,4893.647,256,85,171,0.667969,0,41174,24040,17134,36,9,0.403,9,,0,,,0.447,8
+4,4,ok,,4693.453,256,78,178,0.695312,0,41678,24496,17182,36,0,0.392,9,0.262,1,0.418,8,,
