@@ -1,2 +1,2 @@
 client 3: joined as peer 3
-client 3: 256/256 chunks verified in 4895 ms; 168 via peers
+client 3: 256/256 chunks verified in 4755 ms; 171 via peers

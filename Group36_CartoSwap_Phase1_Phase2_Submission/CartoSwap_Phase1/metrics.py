@@ -14,12 +14,15 @@ class RunMetrics:
         self.peer_chunks = 0
         self.signaling_sent_bytes = 0
         self.signaling_received_bytes = 0
+        self.bitmap_heartbeat_sent = 0
         self.samples = defaultdict(list)
         self.rtt_rows = []
 
     def packet(self, kind, size, *, sent):
         if kind == p.CHUNK_DATA:
             return
+        if sent and kind in (p.CHUNK_BITMAP, p.PEER_HEARTBEAT):
+            self.bitmap_heartbeat_sent += size + 28
         if sent:
             self.signaling_sent_bytes += size + 28
         else:
@@ -48,6 +51,10 @@ class RunMetrics:
             signaling_sent_bytes=self.signaling_sent_bytes,
             signaling_received_bytes=self.signaling_received_bytes,
             signaling_overhead_bytes=self.signaling_sent_bytes + self.signaling_received_bytes,
+            bitmap_heartbeat_bytes_sent=self.bitmap_heartbeat_sent,
+            chunk_payload_bytes=total * p.CHUNK_SIZE,
+            signaling_overhead_ratio=(round(self.bitmap_heartbeat_sent / (total * p.CHUNK_SIZE), 4)
+                                      if total else None),
             mean_rtt_ms_per_peer=rtt,
             rtt_samples_per_peer={pid: len(self.samples[pid]) for pid in peers},
         )
@@ -58,6 +65,7 @@ class RunMetrics:
                    'chunks_received', 'server_chunks', 'peer_chunks', 'p2p_ratio',
                    'duplicate_chunk_count', 'signaling_overhead_bytes',
                    'signaling_sent_bytes', 'signaling_received_bytes',
+                   'bitmap_heartbeat_bytes_sent', 'chunk_payload_bytes', 'signaling_overhead_ratio',
                    'retransmissions', 'invalid_packets')
         row = {name: summary[name] for name in columns}
         for pid in range(1, p.NUM_CLIENTS + 1):

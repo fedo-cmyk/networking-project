@@ -37,6 +37,7 @@ NUM_CHUNKS = 256              # 4096 khana fel map / 16 khana fel chunk
 CHUNK_SIZE = 48               # 16 khana x 3 byte
 NUM_CLIENTS = 4
 BITMAP_SIZE = NUM_CHUNKS // 8   # 32 byte
+DIGEST_SIZE = 16              # MAP_COMPLETE carries the first 16 bytes of SHA-256(map)
 SLICE_SIZE = NUM_CHUNKS // NUM_CLIENTS       # kam chunk el server beyseedhom lekol client (64)
 CHUNK_TTL = 0.5               # el wa2t (b el sanya) el nestanah ba3deh nes2al tani (500 ms)
 SERVER_RATE_KBPS = 50         # el server mamnoo3 yeb3at aktar men 50 kbps
@@ -62,7 +63,7 @@ def payload_ok(msg):
     if t == PEER_HEARTBEAT:
         return n == 8
     if t == MAP_COMPLETE:
-        return n == 4
+        return n == 4 + DIGEST_SIZE
     if t == CHUNK_BITMAP:
         return n == BITMAP_SIZE
     if t == CHUNK_REQ:
@@ -146,12 +147,25 @@ def now_us():
 
 
 # MAP_COMPLETE (Phase 2): el payload 4 byte = el wa2t elly el client khalas feeh el map kolo (milliseconds, "!I").
-def map_complete_payload(elapsed_ms):
-    return struct.pack("!I", min(int(elapsed_ms), 0xFFFFFFFF))
+def map_complete_payload(elapsed_ms, digest=bytes(16)):
+    return struct.pack("!I", min(int(elapsed_ms), 0xFFFFFFFF)) + digest
+
+
+def map_digest(chunks):
+    """16-byte digest of the assembled map; chunks = the 256 chunk byte-strings in ID order."""
+    return hashlib.sha256(b"".join(chunks)).digest()[:DIGEST_SIZE]
+
+
+def expected_map_digest():
+    return map_digest(make_chunk(i) for i in range(NUM_CHUNKS))
+
+
+def parse_map_digest(payload):
+    return payload[4:4 + DIGEST_SIZE]
 
 
 def parse_map_complete(payload):
-    return struct.unpack("!I", payload)[0]
+    return struct.unpack("!I", payload[:4])[0]
 
 
 def peer_list_payload(your_id, peers):

@@ -2,7 +2,9 @@
   "scenario": "peer-churn",
   "passed": true,
   "churn_killed": true,
-  "server_peak_kbps": 47.936,
+  "server_peak_kbps": 48.12,
+  "server_peak_kbps_pcap": 48.12,
+  "netem_seed": "361",
   "exit_codes": [
     0,
     -9,

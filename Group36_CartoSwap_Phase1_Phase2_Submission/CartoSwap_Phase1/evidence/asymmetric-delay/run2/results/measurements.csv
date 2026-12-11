@@ -1,5 +1,5 @@
-client_number,peer_id,status,error,completion_time_ms,chunks_received,server_chunks,peer_chunks,p2p_ratio,duplicate_chunk_count,signaling_overhead_bytes,signaling_sent_bytes,signaling_received_bytes,retransmissions,invalid_packets,peer1_mean_rtt_ms,peer1_rtt_samples,peer2_mean_rtt_ms,peer2_rtt_samples,peer3_mean_rtt_ms,peer3_rtt_samples,peer4_mean_rtt_ms,peer4_rtt_samples
-1,1,ok,,8488.07,256,64,192,0.75,0,48350,29792,18558,8,37,,,205.801,8,99.941,7,102.669,7
-2,2,ok,,8406.799,256,65,191,0.746094,0,47608,30200,17408,8,29,197.407,8,,,100.66,7,98.836,7
-3,3,ok,,4895.394,256,88,168,0.65625,0,57243,26468,30775,24,12,97.897,7,103.825,7,,,0.401,7
-4,4,ok,,4931.688,256,86,170,0.664062,0,53651,26564,27087,24,0,102.783,8,99.741,7,0.49,7,,
+client_number,peer_id,status,error,completion_time_ms,chunks_received,server_chunks,peer_chunks,p2p_ratio,duplicate_chunk_count,signaling_overhead_bytes,signaling_sent_bytes,signaling_received_bytes,bitmap_heartbeat_bytes_sent,chunk_payload_bytes,signaling_overhead_ratio,retransmissions,invalid_packets,peer1_mean_rtt_ms,peer1_rtt_samples,peer2_mean_rtt_ms,peer2_rtt_samples,peer3_mean_rtt_ms,peer3_rtt_samples,peer4_mean_rtt_ms,peer4_rtt_samples
+1,1,ok,,8441.177,256,64,192,0.75,0,49854,30848,19006,18936,12288,1.541,8,31,,,206.703,8,96.16,7,105.073,7
+2,2,ok,,8369.768,256,64,192,0.75,0,48998,31184,17814,19272,12288,1.5684,8,26,194.632,8,,,98.883,7,103.078,7
+3,3,ok,,4755.092,256,85,171,0.667969,0,63967,26508,37459,13440,12288,1.0938,28,11,106.123,8,102.802,7,,,6.133,7
+4,4,ok,,4701.917,256,80,176,0.6875,0,47970,26344,21626,13560,12288,1.1035,24,0,95.232,7,101.902,7,5.645,7,,

@@ -12,6 +12,7 @@ NETWORK_OVERHEAD = 28
 RATE_BYTES_PER_SEC = 6000
 PEER_TIMEOUT = 3.0
 RECV_TIMEOUT = 0.25
+EXPECTED_DIGEST = p.expected_map_digest()
 
 
 def main():
@@ -212,11 +213,14 @@ def main():
 
                 touch_peer(peer_id, peers[peer_id])
                 elapsed_ms = p.parse_map_complete(msg.payload)
+                if p.parse_map_digest(msg.payload) != EXPECTED_DIGEST:
+                    print(f'MAP_COMPLETE from peer {peer_id}: map digest INVALID', flush=True)
+                    continue
 
                 if peer_id not in completed:
                     completed[peer_id] = elapsed_ms
                     print(
-                        f'MAP_COMPLETE from peer {peer_id} in {elapsed_ms} ms '
+                        f'MAP_COMPLETE from peer {peer_id} in {elapsed_ms} ms, map digest VALID '
                         f'({len(completed)}/{p.NUM_CLIENTS} done)',
                         flush=True
                     )

@@ -2,7 +2,9 @@
   "scenario": "asymmetric-delay",
   "passed": true,
   "churn_killed": false,
-  "server_peak_kbps": 47.784,
+  "server_peak_kbps": 48.184,
+  "server_peak_kbps_pcap": 48.184,
+  "netem_seed": "361",
   "exit_codes": [
     0,
     0,

@@ -14,26 +14,29 @@
   "full_map_complete": true,
   "bytes_assembled": 12288,
   "sha256": "418d6e94b934d6b06779610d1e04094dd00978f43c54151b1d84cb4dfb19f5e7",
-  "completion_time_ms": 4772.742,
-  "sent_packets": 768,
-  "received_packets": 713,
+  "completion_time_ms": 6301.228,
+  "sent_packets": 682,
+  "received_packets": 596,
   "invalid_packets": 0,
   "duplicate_chunk_count": 0,
-  "retransmissions": 27,
-  "server_chunks": 65,
-  "peer_chunks": 191,
-  "p2p_ratio": 0.746094,
-  "signaling_sent_bytes": 23406,
-  "signaling_received_bytes": 22696,
-  "signaling_overhead_bytes": 46102,
+  "retransmissions": 35,
+  "server_chunks": 67,
+  "peer_chunks": 189,
+  "p2p_ratio": 0.738281,
+  "signaling_sent_bytes": 27142,
+  "signaling_received_bytes": 18433,
+  "signaling_overhead_bytes": 45575,
+  "bitmap_heartbeat_bytes_sent": 14184,
+  "chunk_payload_bytes": 12288,
+  "signaling_overhead_ratio": 1.1543,
   "mean_rtt_ms_per_peer": {
-    "1": 0.282,
-    "2": 0.361,
-    "3": 0.341
+    "1": 6.853,
+    "2": 7.299,
+    "3": 8.165
   },
   "rtt_samples_per_peer": {
     "1": 4,
-    "2": 5,
-    "3": 4
+    "2": 6,
+    "3": 7
   }
 }

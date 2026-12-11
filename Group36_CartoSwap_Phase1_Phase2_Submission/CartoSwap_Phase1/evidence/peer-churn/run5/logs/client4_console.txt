@@ -1,2 +1,6 @@
 client 4: joined as peer 4
-client 4: 256/256 chunks verified in 4719 ms; 178 via peers
+client 4: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 4: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 4: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5001)
+client 4: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 9000)
+client 4: 256/256 chunks verified in 4585 ms; 179 via peers

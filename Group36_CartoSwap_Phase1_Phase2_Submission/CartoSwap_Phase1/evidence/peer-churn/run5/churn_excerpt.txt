@@ -1,0 +1,40 @@
+{
+  "client_number": 2,
+  "threshold_chunks": 128,
+  "observed_chunks_before_kill": 128,
+  "exit_code": -9
+}
+--- survivor timeouts / re-routes:
+client 1: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 1: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 1: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 9000)
+client 1: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 9000)
+client 3: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 3: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 3: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 9000)
+client 3: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 9000)
+client 4: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 4: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 4: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5001)
+client 4: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 9000)
+--- server fallback sends for the dead peer chunks (first 20):
+3284.523,1796990261.566997,send,CHUNK_DATA,224,0,0,50,62,127.0.0.1:5001,fallback
+3314.983,1796990261.597458,send,CHUNK_DATA,226,0,0,50,62,127.0.0.1:5001,fallback
+3330.132,1796990261.612607,send,CHUNK_DATA,227,0,0,50,62,127.0.0.1:5003,fallback
+3375.685,1796990261.658160,send,CHUNK_DATA,230,0,0,50,62,127.0.0.1:5003,fallback
+3516.561,1796990261.799035,send,CHUNK_DATA,240,0,0,50,62,127.0.0.1:5004,fallback
+4046.122,1796990262.328597,send,CHUNK_DATA,265,0,0,50,62,127.0.0.1:5001,fallback
+4061.283,1796990262.343758,send,CHUNK_DATA,266,0,0,50,62,127.0.0.1:5001,fallback
+4076.472,1796990262.358948,send,CHUNK_DATA,267,0,0,50,62,127.0.0.1:5001,fallback
+4091.657,1796990262.374132,send,CHUNK_DATA,268,0,0,50,62,127.0.0.1:5001,fallback
+4106.860,1796990262.389335,send,CHUNK_DATA,269,0,0,50,62,127.0.0.1:5001,fallback
+4133.291,1796990262.415766,send,CHUNK_DATA,271,0,0,50,62,127.0.0.1:5001,fallback
+4156.620,1796990262.439095,send,CHUNK_DATA,273,0,0,50,62,127.0.0.1:5001,fallback
+4171.801,1796990262.454276,send,CHUNK_DATA,274,0,0,50,62,127.0.0.1:5001,fallback
+4187.111,1796990262.469586,send,CHUNK_DATA,275,0,0,50,62,127.0.0.1:5001,fallback
+4202.288,1796990262.484763,send,CHUNK_DATA,276,0,0,50,62,127.0.0.1:5001,fallback
+4217.492,1796990262.499967,send,CHUNK_DATA,277,0,0,50,62,127.0.0.1:5001,fallback
+4232.737,1796990262.515213,send,CHUNK_DATA,278,0,0,50,62,127.0.0.1:5001,fallback
+4247.944,1796990262.530419,send,CHUNK_DATA,279,0,0,50,62,127.0.0.1:5001,fallback
+4263.142,1796990262.545617,send,CHUNK_DATA,280,0,0,50,62,127.0.0.1:5001,fallback
+4278.338,1796990262.560813,send,CHUNK_DATA,281,0,0,50,62,127.0.0.1:5003,fallback

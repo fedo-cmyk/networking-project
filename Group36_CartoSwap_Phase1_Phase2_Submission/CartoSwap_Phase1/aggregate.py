@@ -6,7 +6,8 @@ root = Path(sys.argv[1] if len(sys.argv) > 1 else "evidence")
 ACCEPT = {"baseline": "all 4 complete < 5000 ms, server <= 50 kbps",
           "moderate-loss": "map complete, duplicates <= 2%",
           "asymmetric-delay": "clients 3&4 serve > 75% of P2P chunks",
-          "peer-churn": "survivors complete after Client 2 killed"}
+          "peer-churn": "survivors complete after Client 2 killed",
+          "duplicate-reorder": "map complete, no corruption, duplicates discarded"}
 
 def f(x):
     try: return float(x)
@@ -35,6 +36,8 @@ for sdir in sorted(p for p in root.iterdir() if p.is_dir()):
         dups = sum(f(r["duplicate_chunk_count"]) or 0 for r in rows)
         ratios = [f(r["p2p_ratio"]) for r in rows if f(r["p2p_ratio"]) is not None]
         rtts = [f(r[k]) for r in rows for k in r if k.endswith("_mean_rtt_ms") and f(r[k]) is not None]
+        payload = sum(f(r.get('chunk_payload_bytes')) or 0 for r in rows)
+        beats = sum(f(r.get('bitmap_heartbeat_bytes_sent')) or 0 for r in rows)
         per_run.append(dict(
             scenario=sdir.name, run=rdir.name, passed=a["passed"],
             completion_time_ms_max=max(comp) if comp else None,
@@ -43,6 +46,8 @@ for sdir in sorted(p for p in root.iterdir() if p.is_dir()):
             signaling_overhead_bytes=sum(f(r["signaling_overhead_bytes"]) or 0 for r in rows),
             mean_rtt_ms=sum(rtts) / len(rtts) if rtts else None,
             server_peak_kbps=a["server_peak_kbps"],
+            server_peak_kbps_pcap=a.get("server_peak_kbps_pcap"),
+            signaling_overhead_ratio=beats / payload if payload else None,
             unimpaired_peer_share=peer_share(logs) if sdir.name == "asymmetric-delay" else None))
 
 if not per_run: sys.exit(f"no completed runs found under {root}")
@@ -61,6 +66,15 @@ for s in sorted({r["scenario"] for r in per_run}):
 with (root / "summary.csv").open("w", newline="") as o:
     w = csv.DictWriter(o, list(summary[0])); w.writeheader(); w.writerows(summary)
 for r in summary: print(f"{r['scenario']:18} passed {r['passed']}/{r['runs']}")
+def trio(r, m, d=0):
+    v = [r.get(f'{m}_{k}') for k in ('min', 'median', 'max')]
+    return ' / '.join('n/a' if x in ('', None) else f'{x:.{d}f}' for x in v)
+with (root / 'rfc_results_table.txt').open('w', encoding='utf-8') as o:
+    o.write('scenario | passed | completion ms | duplicates % | P2P ratio | server peak kbps (log) | server peak kbps (pcap) | signaling ratio\n')
+    for r in summary:
+        o.write(f"{r['scenario']} | {r['passed']}/{r['runs']} | {trio(r, 'completion_time_ms_max')} | "
+                f"{trio(r, 'duplicate_pct', 2)} | {trio(r, 'p2p_transfer_ratio', 2)} | {trio(r, 'server_peak_kbps', 1)} | "
+                f"{trio(r, 'server_peak_kbps_pcap', 1)} | {trio(r, 'signaling_overhead_ratio', 3)}\n")
 try:
     import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 except ImportError:

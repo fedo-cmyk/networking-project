@@ -86,5 +86,18 @@ class FullMapClientTests(unittest.TestCase):
         self.assertIn('no valid PEER_LIST', (out / 'client1_metrics.csv').read_text())
 
 
+class MapDigestTests(unittest.TestCase):
+    def test_map_complete_digest_validation(self):
+        good = p.map_complete_payload(1234, p.expected_map_digest())
+        msg = p.unpack(p.pack(p.MAP_COMPLETE, 1, 1, good))
+        self.assertTrue(p.payload_ok(msg))
+        self.assertEqual(p.parse_map_complete(msg.payload), 1234)
+        self.assertEqual(p.parse_map_digest(msg.payload), p.expected_map_digest())
+        bad = p.map_digest([p.make_chunk(i) for i in range(255)] + [b'x' * p.CHUNK_SIZE])
+        self.assertNotEqual(bad, p.expected_map_digest())
+        short = p.unpack(p.pack(p.MAP_COMPLETE, 1, 1, good[:4]))
+        self.assertFalse(p.payload_ok(short))
+
+
 if __name__ == '__main__':
     unittest.main()

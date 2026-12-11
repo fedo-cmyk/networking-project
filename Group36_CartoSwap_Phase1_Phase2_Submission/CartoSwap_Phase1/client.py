@@ -473,7 +473,8 @@ class FullMapClient(ClientConnection):
         return note.startswith(('invalid_', 'rejected_', 'unrequested_', 'corrupt_'))
 
     def announce_completion(self, now):
-        payload = p.map_complete_payload((self.completed - self.started) * 1000)
+        digest = p.map_digest(self.have[cid] for cid in range(p.NUM_CHUNKS))
+        payload = p.map_complete_payload((self.completed - self.started) * 1000, digest)
         retry = self.completion_announcements > 0
         self.transmit(p.MAP_COMPLETE, payload, retry=retry)
         for peer in self.peers.values():

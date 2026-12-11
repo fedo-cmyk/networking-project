@@ -1,2 +1,6 @@
 client 3: joined as peer 3
-client 3: 256/256 chunks verified in 4925 ms; 170 via peers
+client 3: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 3: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 5002)
+client 3: timeout chunk 96 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 9000)
+client 3: timeout chunk 97 from ('127.0.0.1', 5002); retry to ('127.0.0.1', 9000)
+client 3: 256/256 chunks verified in 4830 ms; 170 via peers

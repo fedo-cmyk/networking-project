@@ -17,7 +17,9 @@ from run_baseline import LIMIT_KBPS, LIMIT_MS, server_stats
 
 
 HERE = Path(__file__).resolve().parent
-SCENARIOS = ('baseline', 'moderate-loss', 'asymmetric-delay', 'peer-churn')
+SCENARIOS = ('baseline', 'moderate-loss', 'asymmetric-delay', 'peer-churn', 'duplicate-reorder')
+NETEM_SEED = '361'
+LINKTYPE_OFFSET = {0: 4, 1: 14, 101: 0, 113: 16, 276: 20}
 
 
 def churn_worker():
@@ -43,26 +45,79 @@ def fallback_tracker():
     server.main()
 
 
+def pcap_server_peak_kbps(path, port=p.SERVER_PORT):
+    """Peak 1-second rate of server->client UDP traffic (IP+UDP headers included), read from the pcap."""
+    import struct
+    data = Path(path).read_bytes()
+    if len(data) < 24:
+        return None
+    endian = '<' if data[:4] in (b'\xd4\xc3\xb2\xa1', b'\x4d\x3c\xb2\xa1') else '>'
+    scale = 1e-9 if data[:4] in (b'\x4d\x3c\xb2\xa1', b'\xa1\xb2\x3c\x4d') else 1e-6
+    offset = LINKTYPE_OFFSET.get(struct.unpack(endian + 'I', data[20:24])[0], 14)
+    sends, pos = [], 24
+    while pos + 16 <= len(data):
+        sec, frac, caplen, _ = struct.unpack(endian + 'IIII', data[pos:pos + 16])
+        frame = data[pos + 16:pos + 16 + caplen]
+        pos += 16 + caplen
+        ip = frame[offset:]
+        if len(ip) < 28 or ip[0] >> 4 != 4 or ip[9] != 17:
+            continue
+        ihl = (ip[0] & 15) * 4
+        if struct.unpack('!H', ip[ihl:ihl + 2])[0] == port:
+            sends.append((sec + frac * scale, struct.unpack('!H', ip[2:4])[0]))
+    peak = window = left = 0
+    for t, size in sends:
+        window += size
+        while t - sends[left][0] >= 1.0:
+            window -= sends[left][1]
+            left += 1
+        peak = max(peak, window)
+    return round(peak * 8 / 1000.0, 3)
+
+
+def run_tc(command, log):
+    """Run one tc command; if this iproute2/kernel rejects 'seed', retry without it and say so."""
+    print(shlex.join(command), file=log, flush=True)
+    result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+    if result.returncode and 'seed' in command:
+        plain = command[:command.index('seed')]
+        print('# seed not supported here, retrying without it:', shlex.join(plain), file=log, flush=True)
+        result = subprocess.run(plain, stdout=log, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, command)
+
+
 def setup_network(scenario, root):
     commands = [['ip', 'link', 'set', 'lo', 'up']]
     loss_setup = ['tc', 'qdisc', 'replace', 'dev', 'lo', 'root']
     if scenario == 'moderate-loss':
-        commands.append(loss_setup + ['netem', 'loss', '5%'])
+        commands.append(loss_setup + ['netem', 'loss', '5%', 'seed', NETEM_SEED])
     if scenario == 'asymmetric-delay':
         commands.extend([
             loss_setup + ['handle', '1:', 'prio', 'bands', '3', 'priomap'] + ['0'] * 16,
             ['tc', 'qdisc', 'replace', 'dev', 'lo', 'parent', '1:3', 'handle', '30:',
-             'netem', 'delay', '100ms', '20ms'],
+             'netem', 'delay', '100ms', '20ms', 'seed', NETEM_SEED],
         ])
         for port in (5001, 5002):
             commands.append(['tc', 'filter', 'add', 'dev', 'lo', 'protocol', 'ip',
                              'parent', '1:', 'prio', '1', 'u32', 'match', 'ip', 'protocol',
                              '17', '0xff', 'match', 'ip', 'sport', str(port), '0xffff',
                              'flowid', '1:3'])
+    if scenario == 'duplicate-reorder':
+        # Only client-originated packets (sport 5001-5004) are duplicated/reordered, so the server's 50 kbps stays intact.
+        commands.extend([
+            loss_setup + ['handle', '1:', 'prio', 'bands', '3', 'priomap'] + ['0'] * 16,
+            ['tc', 'qdisc', 'replace', 'dev', 'lo', 'parent', '1:3', 'handle', '30:', 'netem', 'delay', '10ms',
+             'reorder', '25%', '50%', 'duplicate', '5%', 'seed', NETEM_SEED],
+        ])
+        for port in (5001, 5002, 5003, 5004):
+            commands.append(['tc', 'filter', 'add', 'dev', 'lo', 'protocol', 'ip',
+                             'parent', '1:', 'prio', '1', 'u32', 'match', 'ip', 'protocol',
+                             '17', '0xff', 'match', 'ip', 'sport', str(port), '0xffff',
+                             'flowid', '1:3'])
     with (root / 'netem_commands.txt').open('w', encoding='utf-8') as log:
         for command in commands:
-            print(shlex.join(command), file=log, flush=True)
-            subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
+            run_tc(command, log)
 
 
 def launch(command, console, processes):
@@ -129,6 +184,10 @@ def verify_outputs(root, scenario, clients, killed):
             ok &= (summary['completion_time_ms'] or float('inf')) < LIMIT_MS
     stats = server_stats(root / 'logs')
     ok &= stats['peak_kbps'] <= LIMIT_KBPS
+    pcap_peak = pcap_server_peak_kbps(root / 'pcaps' / 'cartoswap.pcap')
+    ok &= pcap_peak is not None and pcap_peak <= LIMIT_KBPS
+    survivors = len(clients) - (1 if killed else 0)
+    ok &= (root / 'logs' / 'server_console.txt').read_text(encoding='utf-8').count('map digest VALID') == survivors
     if rows:
         with (results / 'measurements.csv').open('w', newline='', encoding='utf-8') as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
@@ -136,7 +195,8 @@ def verify_outputs(root, scenario, clients, killed):
             writer.writerows(rows)
     (results / 'acceptance.json').write_text(
         json.dumps(dict(scenario=scenario, passed=ok, churn_killed=killed,
-                        server_peak_kbps=stats['peak_kbps'],
+                        server_peak_kbps=stats['peak_kbps'], server_peak_kbps_pcap=pcap_peak,
+                        netem_seed=NETEM_SEED,
                         exit_codes=[proc.returncode for proc in clients]), indent=2) + '\n',
         encoding='utf-8')
     return ok
