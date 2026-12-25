@@ -16,6 +16,11 @@ from tkinter import messagebox
 
 import protocol as p
 
+LAN = 'Baseline LAN'
+CHURN = 'Peer churn'
+CHURN_PEER = 2
+CHURN_EXIT = 23
+
 
 HERE = Path(__file__).resolve().parent
 BG = '#0a101c'
@@ -29,7 +34,8 @@ KIT = ('#70a9ff', '#54e9c0', '#c49afb', '#ff9f9d')
 
 
 class LocalRun:
-    def __init__(self):
+    def __init__(self, scenario):
+        self.scenario = scenario
         self.folder = Path(tempfile.mkdtemp(prefix='cartoswap-'))
         self.logs = self.folder / 'logs'
         self.results = self.folder / 'results'
@@ -43,6 +49,7 @@ class LocalRun:
         self.packets = 0
         self.retries = 0
         self.fallback = 0
+        self.dropped_peer = None
         self.server_window = deque()
         self.server_window_bytes = 0
         self.server_peak_kbps = 0
@@ -84,7 +91,10 @@ class LocalRun:
                 raise TimeoutError('Server did not start within six seconds.')
             return
         for i, port in enumerate(self.peer_ports, 1):
-            self.launch(i, 'client.py', str(i), '--full-map', '--request-peer-id',
+            churn = self.scenario == CHURN and i == CHURN_PEER
+            script = 'gui.py' if churn else 'client.py'
+            entry = ('--churn-client',) if churn else ()
+            self.launch(i, script, *entry, str(i), '--full-map', '--request-peer-id',
                         '--server-port', str(self.port), '--listen-port', str(port),
                         '--linger', '2', '--output-dir', str(self.results))
 
@@ -140,6 +150,12 @@ class LocalRun:
         self.start_clients_if_ready()
         for pid in self.processes:
             self.tail_packets(pid)
+        target = self.processes.get(CHURN_PEER)
+        if (self.scenario == CHURN and target is not None and target.poll() == CHURN_EXIT
+                and len(self.chunks[CHURN_PEER]) == p.NUM_CHUNKS // 2
+                and self.dropped_peer is None):
+            self.dropped_peer = CHURN_PEER
+            self.event('Peer 02 disconnected after verifying 128 chunks')
         done = all(i in self.processes and self.processes[i].poll() is not None for i in self.chunks)
         for i in self.chunks.keys() - self.summaries.keys():
             path = self.results / f'client{i}_summary.json'
@@ -190,8 +206,16 @@ class Dashboard:
         self.logs_button = self.button(header, 'Run files', self.open_files)
         self.logs_button.pack(side='right')
         self.logs_button.configure(state='disabled')
+        self.scenario = tk.StringVar(value=LAN)
+        self.selector = tk.OptionMenu(header, self.scenario, LAN, CHURN)
+        self.selector.configure(bg=PANEL, fg=TEXT, activebackground=BORDER,
+                                activeforeground=TEXT, highlightthickness=0, relief='flat',
+                                font=('Segoe UI', 10, 'bold'), padx=9, pady=5)
+        self.selector['menu'].configure(bg=PANEL, fg=TEXT, activebackground=BORDER,
+                                       activeforeground=TEXT)
+        self.selector.pack(side='right', padx=(10, 0))
         self.label(header, 'CARTOSWAP', 24, bold=True).pack(anchor='w')
-        self.label(header, 'Baseline LAN   /   UDP peer-to-peer map transfer', 11, MUTED).pack(anchor='w')
+        self.label(header, 'Network Lab   /   Select a scenario before starting', 11, MUTED).pack(anchor='w')
 
         self.board = tk.Canvas(root, bg=BG, highlightthickness=0)
         self.board.pack(fill='both', expand=True)
@@ -219,15 +243,16 @@ class Dashboard:
         if self.running:
             return
         try:
-            self.run = LocalRun()
+            self.run = LocalRun(self.scenario.get())
         except OSError as exc:
             messagebox.showerror('Could not start CartoSwap', str(exc))
             return
         self.selected_chunk = None
-        self.run.event(f'Baseline LAN started on UDP {self.run.port}')
+        self.run.event(f'{self.run.scenario} started on UDP {self.run.port}')
         self.running = True
         self.status = 'RUNNING'
         self.start_button.configure(state='disabled')
+        self.selector.configure(state='disabled')
         self.logs_button.configure(state='normal')
         self.stop_button.configure(state='normal')
         self.draw()
@@ -239,6 +264,7 @@ class Dashboard:
         self.run.stop()
         self.stop_button.configure(state='disabled')
         self.start_button.configure(state='normal', text='Run again')
+        self.selector.configure(state='normal')
 
     def stop(self):
         if self.running:
@@ -268,8 +294,17 @@ class Dashboard:
                     passed = [i for i, row in self.run.summaries.items()
                               if row.get('status') == 'ok' and row.get('full_map_complete')
                               and self.run.processes[i].returncode == 0]
-                    status = 'COMPLETE' if len(passed) == p.NUM_CLIENTS else 'INCOMPLETE'
-                    self.finish(status, f'{len(passed)}/{p.NUM_CLIENTS} peers saved a verified map')
+                    expected = set(self.run.chunks)
+                    churn = self.run.scenario == CHURN
+                    if churn:
+                        expected.discard(CHURN_PEER)
+                    succeeded = set(passed) == expected and (
+                        not churn or self.run.dropped_peer == CHURN_PEER)
+                    if succeeded:
+                        status = 'RECOVERED' if churn else 'COMPLETE'
+                    else:
+                        status = 'INCOMPLETE'
+                    self.finish(status, f'{len(passed)}/{len(expected)} expected peers saved a verified map')
             except (OSError, RuntimeError) as exc:
                 self.finish('FAILED', str(exc))
         self.draw()
@@ -315,7 +350,7 @@ class Dashboard:
 
         gap, left = 16, 30
         card_width = (w - 2*left - 3*gap) / 4
-        stats = [('SESSION', self.status, PEER if self.status in ('COMPLETE', 'RUNNING') else SERVER),
+        stats = [('SESSION', self.status, PEER if self.status in ('COMPLETE', 'RECOVERED', 'RUNNING') else SERVER),
                  ('VERIFIED CHUNKS', f'{verified:,} / {p.NUM_CHUNKS * p.NUM_CLIENTS:,}', TEXT),
                  ('P2P SHARE', f'{relayed / verified:.0%}' if verified else '—', PEER),
                  ('ELAPSED', f'{elapsed:.1f} s', TEXT)]
@@ -356,13 +391,16 @@ class Dashboard:
                     self.board.create_line(sx, sy, tx, ty, fill=color, width=1, dash=(2, 6))
                     self.board.create_oval(px-4, py-4, px+4, py+4, fill=color, outline='')
         for pid, (nx, ny) in positions.items():
-            color = SERVER if pid == 0 else KIT[pid-1]
+            dropped = run and pid == run.dropped_peer
+            color = '#ff8995' if dropped else SERVER if pid == 0 else KIT[pid-1]
             self.board.create_oval(nx-24, ny-24, nx+24, ny+24, fill=BG, outline=color, width=2)
             self.text(nx, ny, 'S' if pid == 0 else f'{pid:02d}', 15, color, True, 'center', 'Consolas')
             if pid == 0:
                 name = 'Seeder'
             else:
                 name = f'{len(chunks[pid])} / {p.NUM_CHUNKS}'
+            if dropped:
+                name = 'Disconnected'
             self.text(nx, ny+29, name, 10, color, True, 'n')
 
     def map_panel(self, x, y, w, h, chunks):
@@ -433,5 +471,21 @@ def main():
     root.mainloop()
 
 
+def churn_client(argv):
+    from client import FullMapClient, main as client_main
+
+    receive = FullMapClient.receive
+
+    def receive_until_disconnect(client):
+        receive(client)
+        if len(client.have) == p.NUM_CHUNKS // 2:
+            os._exit(CHURN_EXIT)
+
+    FullMapClient.receive = receive_until_disconnect
+    return client_main(argv)
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--churn-client']:
+        sys.exit(churn_client(sys.argv[2:]))
     main()

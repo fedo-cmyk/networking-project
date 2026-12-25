@@ -44,8 +44,11 @@ RUN WITH DOCKER (from this folder; works from Windows PowerShell, macOS and Linu
 DESKTOP GUI (local demo)
   python gui.py
 
-  Click Start transfer to launch the Baseline LAN demo with one local
-  tracker and four clients.
+  Select Baseline LAN or Peer churn, then click Start transfer. Both modes
+  launch a local tracker and four clients. Baseline LAN expects all four
+  clients to complete. Peer churn disconnects Client 2 at 128 verified chunks
+  and expects the three remaining clients to complete. Change the scenario
+  between runs and use Run again to start another transfer.
   Select a peer and click a chunk to see where it came from. Peer results
   show transfer time, duplicate count, signaling bytes and RTT. The activity
   panel tracks retries, server fallback packets and peak server rate.
