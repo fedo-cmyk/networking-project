@@ -41,6 +41,18 @@ RUN ON LINUX (or WSL2 / Docker, see the next section)
 RUN WITH DOCKER (from this folder; works from Windows PowerShell, macOS and Linux)
   docker run --rm --privileged -v "${PWD}:/work" -w /work python:3.12-bookworm bash -c "apt-get update -qq && apt-get install -y -qq iproute2 tcpdump >/dev/null && pip install -q matplotlib && bash run_experiments.sh"
 
+DESKTOP GUI (local demo)
+  python gui.py
+
+  Click Start transfer to launch the Baseline LAN demo with one local
+  tracker and four clients.
+  Select a peer and click a chunk to see where it came from. Peer results
+  show transfer time, duplicate count, signaling bytes and RTT. The activity
+  panel tracks retries, server fallback packets and peak server rate.
+  Run files opens the temporary run directory with packet logs, JSON/CSV
+  metrics, and reconstructed maps. Stop ends the active local demo.
+  The GUI requires Python with Tk support (python3-tk on Ubuntu).
+
 RUN BY HAND (no netem)
   python server.py
   python client.py 1 --full-map --request-peer-id     (then 2, 3, 4 in other terminals)
