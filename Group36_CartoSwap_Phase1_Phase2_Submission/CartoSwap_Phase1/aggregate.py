@@ -13,6 +13,25 @@ def f(x):
     try: return float(x)
     except (TypeError, ValueError): return None
 
+def i(x):
+    v = f(x)
+    return int(v) if v is not None else 0
+
+def parse_counts(text):
+    """'peer2=2;server=1' -> {'peer2': 2, 'server': 1}"""
+    out = {}
+    for part in (text or '').split(';'):
+        if '=' in part:
+            label, n = part.split('=', 1)
+            out[label.strip()] = i(n)
+    return out
+
+def retry_rows_for(res):
+    rows = []
+    for path in sorted(res.glob('client*_retry_report.csv')):
+        rows += list(csv.DictReader(path.open(encoding='utf-8')))
+    return rows
+
 def peer_share(logs, serving=(3, 4)):
     tot = good = 0
     for n in range(1, 5):
@@ -24,6 +43,7 @@ def peer_share(logs, serving=(3, 4)):
     return good / tot if tot else None
 
 per_run = []
+all_retry_rows = []
 for sdir in sorted(p for p in root.iterdir() if p.is_dir()):
     for rdir in sorted(sdir.glob("run*")):
         res, logs = rdir / "results", rdir / "logs"
@@ -38,6 +58,15 @@ for sdir in sorted(p for p in root.iterdir() if p.is_dir()):
         rtts = [f(r[k]) for r in rows for k in r if k.endswith("_mean_rtt_ms") and f(r[k]) is not None]
         payload = sum(f(r.get('chunk_payload_bytes')) or 0 for r in rows)
         beats = sum(f(r.get('bitmap_heartbeat_bytes_sent')) or 0 for r in rows)
+        retries = retry_rows_for(res)
+        for r in retries:
+            r2 = dict(scenario=sdir.name, run=rdir.name)
+            r2.update(r)
+            all_retry_rows.append(r2)
+        timeouts = {}
+        for r in retries:
+            for label, n in parse_counts(r.get('timeouts_by_source')).items():
+                timeouts[label] = timeouts.get(label, 0) + n
         per_run.append(dict(
             scenario=sdir.name, run=rdir.name, passed=a["passed"],
             completion_time_ms_max=max(comp) if comp else None,
@@ -48,12 +77,28 @@ for sdir in sorted(p for p in root.iterdir() if p.is_dir()):
             server_peak_kbps=a["server_peak_kbps"],
             server_peak_kbps_pcap=a.get("server_peak_kbps_pcap"),
             signaling_overhead_ratio=beats / payload if payload else None,
-            unimpaired_peer_share=peer_share(logs) if sdir.name == "asymmetric-delay" else None))
+            unimpaired_peer_share=peer_share(logs) if sdir.name == "asymmetric-delay" else None,
+            retried_chunks=len(retries),
+            total_chunk_retries=sum(i(r.get('retry_count')) for r in retries),
+            max_retries_per_chunk=max((i(r.get('retry_count')) for r in retries), default=0),
+            server_fallback_accepts=sum(
+                1 for r in retries if r.get('accepted_source_type') == 'server'
+                and any(label.startswith('peer')
+                        for label in parse_counts(r.get('attempts_by_source')))),
+            chunk_timeouts_server=timeouts.get('server', 0),
+            chunk_timeouts_peer1=timeouts.get('peer1', 0),
+            chunk_timeouts_peer2=timeouts.get('peer2', 0),
+            chunk_timeouts_peer3=timeouts.get('peer3', 0),
+            chunk_timeouts_peer4=timeouts.get('peer4', 0)))
 
 if not per_run: sys.exit(f"no completed runs found under {root}")
 fields = list(per_run[0])
 with (root / "per_run.csv").open("w", newline="") as o:
     w = csv.DictWriter(o, fields); w.writeheader(); w.writerows(per_run)
+if all_retry_rows:
+    retry_fields = list(all_retry_rows[0])
+    with (root / "retry_report_all_runs.csv").open("w", newline="") as o:
+        w = csv.DictWriter(o, retry_fields); w.writeheader(); w.writerows(all_retry_rows)
 metrics = fields[3:]
 summary = []
 for s in sorted({r["scenario"] for r in per_run}):
