@@ -69,6 +69,17 @@ class SchedulerMixin:
         group = sorted(fast_ids | {self.peer_id})
         return cid % len(group) == group.index(self.peer_id)
 
+    def _source_id(self, address):
+        if address == self.server:
+            return p.SERVER_ID
+        for peer in self.peers.values():
+            if peer.address == address:
+                return peer.pid
+        return -1
+
+    def _elapsed_ms(self, now):
+        return (now - self.started) * 1000 if self.started is not None else 0.0
+
     def request_chunk(self, cid, address, now):
         request = self.requests[cid]
         if request.attempts >= self.args.attempts:
@@ -78,12 +89,18 @@ class SchedulerMixin:
         request.sources[address] = request.sources.get(address, 0) + 1
         request.destination = address
         request.attempts += 1
+        if getattr(self, 'metrics', None) is not None:
+            self.metrics.max_attempts = self.args.attempts
+            self.metrics.record_attempt(cid, self._source_id(address),
+                                        self._elapsed_ms(now), cid in self.seed)
         request.expires = now + self.args.timeout
         self.pending[cid] = request
 
     def schedule(self, now):
         for cid, request in self.pending.items():
             if request.expires <= now:
+                if getattr(self, 'metrics', None) is not None and request.destination:
+                    self.metrics.record_timeout(cid, self._source_id(request.destination))
                 address = self.choose_source(cid, now)
                 print(f'client {self.args.number}: timeout chunk {cid} from '
                       f'{request.destination}; retry to {address}', flush=True)
@@ -116,13 +133,19 @@ class SchedulerMixin:
             return f'unrequested_chunk={cid}'
         chunk = msg.payload[2:]
         if chunk != p.make_chunk(cid):
+            if getattr(self, 'metrics', None) is not None:
+                self.metrics.record_bad(cid, 'corrupt')
             return f'corrupt_chunk={cid}'
         if cid in self.have:
             self.stats['duplicate_chunk_count'] += 1
+            if getattr(self, 'metrics', None) is not None:
+                self.metrics.record_bad(cid, 'duplicate')
             return f'duplicate_chunk={cid}'
         self.have[cid] = chunk
         del self.pending[cid]
         self.metrics.chunk(msg.peer_id)
+        self.metrics.record_accepted(cid, msg.peer_id, self._elapsed_ms(now),
+                                     request.attempts)
         if len(self.have) == p.NUM_CHUNKS:
             self.completed = now
         return f'accepted_chunk={cid}'
