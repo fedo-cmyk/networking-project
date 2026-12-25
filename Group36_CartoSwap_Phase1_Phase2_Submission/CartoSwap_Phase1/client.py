@@ -2,8 +2,6 @@
 """CartoSwap UDP client for seed-only and full-map runs."""
 
 import argparse
-from collections import defaultdict
-from dataclasses import dataclass, field
 import hashlib
 import json
 import select
@@ -14,7 +12,8 @@ from pathlib import Path
 
 import protocol as p
 from metrics import RunMetrics
-
+from peer import PeerMixin
+from scheduler import SchedulerMixin
 
 
 # Phase1Client beyeHfaz kol 7aga el client yehtagha: el socket, el peers, el chunks elly wasalet,
@@ -207,54 +206,17 @@ class Phase1Client(ClientConnection):
         return summary
 
 
-@dataclass
-class Peer:
-    address: tuple
-    last_seen: float
-    chunks: set = field(default_factory=set)
-    probe: int = None
-    rtt_ms: float = 0.0
-    loss: float = 0.0
-    complete: bool = False
-    pid: int = 0
-    rtt_samples: int = 0
-
-    def score(self):
-        return self.rtt_ms + 500 * self.loss
-
-
-@dataclass
-class ChunkRequest:
-    sources: dict = field(default_factory=dict)
-    expires: float = 0.0
-    attempts: int = 0
-    destination: tuple = None
-
-
-class FullMapClient(ClientConnection):
-    HEARTBEAT_INTERVAL = 1.0
-    PEER_TIMEOUT = 3.0
-    FULL_BITMAP_INTERVAL = 0.75
-    DELTA_INTERVAL = 0.10
-    FALLBACK_GRACE = 4.0
-    RTT_WAIT = 1.5          # wait for a first RTT sample before using a peer
-    SLOW_MARGIN_MS = 30.0   # a peer is slow if its RTT exceeds the best RTT by this much
-    DEFER_SECONDS = 3.0     # how long to leave slow-only chunks to the fast peers
-
+class FullMapClient(PeerMixin, SchedulerMixin, ClientConnection):
     def __init__(self, args):
         super().__init__(args)
-        self.peers = {}
+        self.init_peers()
+        self.init_scheduler()
         self.metrics = RunMetrics()
-        self.requests = defaultdict(ChunkRequest)
-        self.seed = set()
-        self.advertised = set()
-        self.next_delta = self.next_full = self.next_probe = self.next_refresh = 0.0
-        self.next_complete = 0.0
+        self.next_refresh = self.next_complete = 0.0
         self.join_attempts = 0
         self.registry_seq = None
         self.completed = None
         self.completion_announcements = 0
-        self.wanted = {}
 
     def transmit(self, kind, payload, address=None, *, flags=0, retry=False, note=''):
         size = self.send(kind, payload, retry, address=address, flags=flags, note=note)
@@ -280,138 +242,8 @@ class FullMapClient(ClientConnection):
             self.seed = set(p.slice_of(your_id))
             self.next_refresh = now + 1.0
             print(f'client {self.args.number}: joined as peer {your_id}', flush=True)
-        for pid, ip, port in entries:
-            address = (ip, port)
-            peer = self.peers.get(pid)
-            if peer is None or peer.address != address:
-                self.peers[pid] = Peer(address, now, pid=pid)
-                self.transmit(p.CHUNK_BITMAP, p.bitmap_pack(self.have), address)
+        self.add_peers(entries, now)
         return ''
-
-    def advertise_and_probe(self, now):
-        if now >= self.next_full:
-            for peer in self.peers.values():
-                self.transmit(p.CHUNK_BITMAP, p.bitmap_pack(self.have), peer.address)
-            self.advertised = set(self.have)
-            self.next_full = now + self.FULL_BITMAP_INTERVAL
-            self.next_delta = now + self.DELTA_INTERVAL
-        elif now >= self.next_delta:
-            if self.have.keys() != self.advertised:
-                delta = p.bitmap_delta(self.advertised, self.have)
-                for peer in self.peers.values():
-                    self.transmit(p.CHUNK_BITMAP, delta, peer.address, flags=p.FLAG_DELTA)
-                self.advertised = set(self.have)
-            self.next_delta = now + self.DELTA_INTERVAL
-        if now >= self.next_probe:
-            stamp = p.now_us()
-            payload = p.heartbeat_payload(stamp)
-            self.transmit(p.PEER_HEARTBEAT, payload)
-            for peer in self.peers.values():
-                if peer.probe is not None:
-                    peer.loss = 0.8 * peer.loss + 0.2
-                peer.probe = stamp
-                self.transmit(p.PEER_HEARTBEAT, payload, peer.address)
-            self.next_probe = now + self.HEARTBEAT_INTERVAL
-
-    def choose_source(self, cid, now):
-        if cid in self.seed:
-            return self.server
-        request = self.requests.get(cid)
-        counts = request.sources if request else {}
-        candidates = [peer for peer in self.peers.values()
-                      if cid in peer.chunks and now - peer.last_seen < self.PEER_TIMEOUT
-                      and (peer.rtt_samples or now - self.started >= self.RTT_WAIT)]
-        if candidates:
-            fast_ids, slow_ids, me_fast = self.classify(now)
-            quick = [peer for peer in candidates if peer.pid not in slow_ids]
-            if quick:
-                candidates = quick
-            elif request is None and not self.take_slow(cid, now, fast_ids, me_fast):
-                return None
-            best = min(candidates, key=lambda peer: (counts.get(peer.address, 0), peer.score()))
-            # Retry a live peer once before spending the seeder's bandwidth on a fallback.
-            if counts.get(best.address, 0) <= counts.get(self.server, 0) + 1:
-                return best.address
-        if request is not None or now - self.started >= self.FALLBACK_GRACE:
-            return self.server
-        return None
-
-    def classify(self, now):
-        live = {pid: peer for pid, peer in self.peers.items()
-                if peer.rtt_samples and now - peer.last_seen < self.PEER_TIMEOUT}
-        if not live:
-            return set(), set(), False
-        best = min(peer.rtt_ms for peer in live.values())
-        slow = {pid for pid, peer in live.items() if peer.rtt_ms > best + self.SLOW_MARGIN_MS}
-        return set(live) - slow, slow, best < self.SLOW_MARGIN_MS
-
-    def take_slow(self, cid, now, fast_ids, me_fast):
-        # A chunk held only by slow peers: fast clients split the work (cid modulo group size),
-        # everyone else waits for a fast peer to hold it, up to DEFER_SECONDS.
-        if now - self.wanted.setdefault(cid, now) >= self.DEFER_SECONDS:
-            return True
-        if not me_fast:
-            return False
-        group = sorted(fast_ids | {self.peer_id})
-        return cid % len(group) == group.index(self.peer_id)
-
-    def request_chunk(self, cid, address, now):
-        request = self.requests[cid]
-        if request.attempts >= self.args.attempts:
-            raise TimeoutError(f'chunk {cid} missing after {request.attempts} attempts')
-        self.transmit(p.CHUNK_REQ, p.chunk_req_payload(cid), address,
-                      retry=request.attempts > 0, note=f'chunk={cid}')
-        request.sources[address] = request.sources.get(address, 0) + 1
-        request.destination = address
-        request.attempts += 1
-        request.expires = now + self.args.timeout
-        self.pending[cid] = request
-
-    def schedule(self, now):
-        for cid, request in self.pending.items():
-            if request.expires <= now:
-                address = self.choose_source(cid, now)
-                print(f'client {self.args.number}: timeout chunk {cid} from '
-                      f'{request.destination}; retry to {address}', flush=True)
-                self.request_chunk(cid, address, now)
-        slots = self.args.window - len(self.pending)
-        if not slots:
-            return
-        remaining_seed = sorted(self.seed - self.have.keys() - self.pending.keys())
-        active_seed = len(self.seed & self.pending.keys())
-        preferred = remaining_seed[:max(0, min(2, self.args.window) - active_seed)]
-        for cid in preferred[:slots]:
-            self.request_chunk(cid, self.server, now)
-        for cid in range(p.NUM_CHUNKS):
-            if len(self.pending) == self.args.window:
-                break
-            if cid in self.seed or cid in self.have or cid in self.pending:
-                continue
-            address = self.choose_source(cid, now)
-            if address is not None:
-                self.request_chunk(cid, address, now)
-        for cid in remaining_seed[len(preferred):]:
-            if len(self.pending) == self.args.window:
-                break
-            self.request_chunk(cid, self.server, now)
-
-    def receive_chunk(self, msg, address, now):
-        cid = p.parse_chunk_id(msg.payload)
-        request = self.requests.get(cid)
-        if request is None or address not in request.sources:
-            return f'unrequested_chunk={cid}'
-        chunk = msg.payload[2:]
-        if chunk != p.make_chunk(cid):
-            return f'corrupt_chunk={cid}'
-        if cid in self.have:
-            self.stats['duplicate_chunk_count'] += 1
-            return f'duplicate_chunk={cid}'
-        self.have[cid] = chunk
-        del self.pending[cid]
-        self.metrics.chunk(msg.peer_id)
-        if len(self.have) == p.NUM_CHUNKS:
-            self.completed = now
-        return f'accepted_chunk={cid}'
 
     def dispatch(self, msg, address, peer, now):
         if msg.type == p.PEER_LIST:
@@ -419,29 +251,13 @@ class FullMapClient(ClientConnection):
         if msg.type == p.CHUNK_DATA:
             return self.receive_chunk(msg, address, now)
         if msg.type == p.PEER_HEARTBEAT:
-            if not p.is_reply(msg):
-                self.transmit(p.PEER_HEARTBEAT, msg.payload, address, flags=p.FLAG_REPLY)
-            elif peer is not None and p.parse_heartbeat(msg.payload) == peer.probe:
-                rtt = (p.now_us() - peer.probe) / 1000
-                peer.rtt_ms = 0.8 * peer.rtt_ms + 0.2 * rtt if peer.rtt_ms else rtt
-                peer.loss *= 0.8
-                peer.rtt_samples += 1
-                peer.probe = None
-                self.metrics.heartbeat(msg.peer_id, (now - self.started) * 1000, rtt)
-        elif msg.type == p.CHUNK_BITMAP:
-            # Availability is monotonic for a registered endpoint, including reordered full maps.
-            peer.chunks = p.bitmap_merge(peer.chunks, msg.payload)
-        elif msg.type == p.CHUNK_REQ:
-            cid = p.parse_chunk_id(msg.payload)
-            if cid >= p.NUM_CHUNKS:
-                return f'invalid_chunk={cid}'
-            if cid in self.have:
-                self.transmit(p.CHUNK_DATA, p.chunk_data_payload(cid, self.have[cid]), address,
-                              note=f'chunk={cid}')
-            return f'chunk={cid}'
-        elif msg.type == p.MAP_COMPLETE:
-            peer.complete = True
-            peer.chunks.update(range(p.NUM_CHUNKS))
+            return self.on_heartbeat(msg, address, peer, now)
+        if msg.type == p.CHUNK_BITMAP:
+            return self.on_bitmap(msg, peer)
+        if msg.type == p.CHUNK_REQ:
+            return self.on_chunk_request(msg, address)
+        if msg.type == p.MAP_COMPLETE:
+            return self.on_map_complete(peer)
         return ''
 
     def receive(self):

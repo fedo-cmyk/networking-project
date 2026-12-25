@@ -22,6 +22,8 @@ FILES
   protocol.py  header, message types, payload helpers, bitmap, chunk generator, packet log
   server.py    UDP tracker + rate-limited seeder + MAP_COMPLETE validator (UDP 9000)
   client.py    client; --full-map = Phase 2 behaviour (Phase 1 seed-only mode still available)
+  peer.py      peer state, bitmaps, heartbeats/RTT, uploads
+  scheduler.py source selection, request window, retries
   metrics.py   per-client metrics (completion_time_ms, p2p_transfer_ratio, duplicate_chunk_count,
                signaling_overhead_*, mean_rtt_per_peer)   - definitions in CLIENT_METRICS.txt
   verify_client.py   runs one scenario (server + 4 clients + tcpdump + netem) in a fresh network namespace

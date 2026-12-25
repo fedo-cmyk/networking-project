@@ -2,8 +2,8 @@
   "scenario": "moderate-loss",
   "passed": true,
   "churn_killed": false,
-  "server_peak_kbps": 48.208,
-  "server_peak_kbps_pcap": 48.136,
+  "server_peak_kbps": 47.784,
+  "server_peak_kbps_pcap": 47.064,
   "netem_seed": "361",
   "exit_codes": [
     0,
