@@ -130,7 +130,7 @@ def launch(command, console, processes):
 def wait_ready(proc, console, marker):
     deadline = time.monotonic() + 6
     while proc.poll() is None and time.monotonic() < deadline:
-        if marker in console.read_text(encoding='utf-8'):
+        if marker in subprocess.run(['cat', str(console)], capture_output=True, text=True).stdout:
             return
         time.sleep(0.01)
     raise RuntimeError(f'Expected {marker!r} in {console}')
