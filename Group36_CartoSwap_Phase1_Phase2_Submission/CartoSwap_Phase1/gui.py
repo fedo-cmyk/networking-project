@@ -20,6 +20,9 @@ LAN = 'Baseline LAN'
 CHURN = 'Peer churn'
 CHURN_PEER = 2
 CHURN_EXIT = 23
+NETEM = {'Moderate loss': 'moderate-loss', 'Asymmetric delay': 'asymmetric-delay',
+         'Duplicate + reorder': 'duplicate-reorder'}
+COMMANDS = dict(zip(('baseline', 'churn', 'loss', 'delay', 'reorder'), (LAN, CHURN, *NETEM)))
 
 
 HERE = Path(__file__).resolve().parent
@@ -180,6 +183,61 @@ class LocalRun:
                 process.wait()
 
 
+class DockerRun(LocalRun):
+    def __init__(self, scenario):
+        self.scenario, self.port, self.stage, self.passed = scenario, p.SERVER_PORT, 'build', False
+        self.folder = Path(tempfile.mkdtemp(prefix='cartoswap-'))
+        self.logs, self.results = self.folder / 'run' / 'logs', self.folder / 'run' / 'results'
+        self.offsets, self.summaries, self.flashes, self.events = {}, {}, {}, []
+        self.chunks = {i: {} for i in range(1, p.NUM_CLIENTS + 1)}
+        self.packets = self.retries = self.fallback = 0
+        self.server_window, self.dropped_peer = deque(), None
+        self.server_window_bytes = self.server_peak_kbps = 0
+        self.started = time.monotonic()
+        (self.folder / 'Dockerfile').write_text(
+            'FROM python:3.12-slim-bookworm\nRUN apt-get update && apt-get install -y iproute2 tcpdump\n')
+        self.docker('build', '-t', 'cartoswap-netem', str(self.folder))
+
+    def docker(self, *args):
+        with (self.folder / f'docker_{self.stage}.txt').open('w') as console:
+            self.process = subprocess.Popen(['docker', *args], stdout=console, stderr=subprocess.STDOUT)
+
+    def poll(self):
+        code = self.process.poll()
+        if self.stage == 'build':
+            if code:
+                raise RuntimeError('Docker build failed. Is Docker Desktop running?')
+            if code == 0:
+                self.stage, self.started = 'run', time.monotonic()
+                self.docker('run', '--rm', '--privileged', '--name', self.folder.name,
+                            '-e', 'PYTHONDONTWRITEBYTECODE=1', '-e', 'PYTHONUNBUFFERED=1',
+                            '-v', f'{HERE}:/work:ro', '-v', f'{self.folder}:/out', '-w', '/work',
+                            'cartoswap-netem', 'unshare', '--net', 'python', 'verify_client.py',
+                            NETEM[self.scenario], '/out/run', '--request-peer-id')
+            return False
+        for pid in range(p.NUM_CLIENTS + 1):
+            self.tail_packets(pid)
+        for i in self.chunks.keys() - self.summaries.keys():
+            try:
+                self.summaries[i] = json.loads((self.results / f'client{i}_summary.json').read_text())
+            except (OSError, ValueError):
+                pass
+        if code is None:
+            return False
+        try:
+            self.passed = json.loads((self.results / 'acceptance.json').read_text())['passed']
+        except (OSError, ValueError):
+            raise RuntimeError('Container stopped early, see docker_run.txt in Run files.')
+        return True
+
+    def stop(self):
+        if self.process.poll() is None:
+            if self.stage == 'run':
+                subprocess.run(['docker', 'rm', '-f', self.folder.name], capture_output=True)
+            self.process.kill()
+            self.process.wait()
+
+
 class Dashboard:
     def __init__(self, root):
         self.root = root
@@ -207,7 +265,7 @@ class Dashboard:
         self.logs_button.pack(side='right')
         self.logs_button.configure(state='disabled')
         self.scenario = tk.StringVar(value=LAN)
-        self.selector = tk.OptionMenu(header, self.scenario, LAN, CHURN)
+        self.selector = tk.OptionMenu(header, self.scenario, LAN, CHURN, *NETEM)
         self.selector.configure(bg=PANEL, fg=TEXT, activebackground=BORDER,
                                 activeforeground=TEXT, highlightthickness=0, relief='flat',
                                 font=('Segoe UI', 10, 'bold'), padx=9, pady=5)
@@ -243,7 +301,7 @@ class Dashboard:
         if self.running:
             return
         try:
-            self.run = LocalRun(self.scenario.get())
+            self.run = (DockerRun if self.scenario.get() in NETEM else LocalRun)(self.scenario.get())
         except OSError as exc:
             messagebox.showerror('Could not start CartoSwap', str(exc))
             return
@@ -290,7 +348,10 @@ class Dashboard:
     def tick(self):
         if self.running:
             try:
-                if self.run.poll():
+                done = self.run.poll()
+                if done and self.run.scenario in NETEM:
+                    self.finish('COMPLETE' if self.run.passed else 'INCOMPLETE', 'Acceptance checks done')
+                elif done:
                     passed = [i for i, row in self.run.summaries.items()
                               if row.get('status') == 'ok' and row.get('full_map_complete')
                               and self.run.processes[i].returncode == 0]
@@ -467,7 +528,10 @@ class Dashboard:
 
 def main():
     root = tk.Tk()
-    Dashboard(root)
+    dashboard = Dashboard(root)
+    if len(sys.argv) > 1:
+        dashboard.scenario.set(COMMANDS[sys.argv[1]])
+        root.after(500, dashboard.start)
     root.mainloop()
 
 
