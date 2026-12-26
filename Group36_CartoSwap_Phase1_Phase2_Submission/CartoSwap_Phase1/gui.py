@@ -209,7 +209,7 @@ class DockerRun(LocalRun):
                 raise RuntimeError('Docker build failed. Is Docker Desktop running?')
             if code == 0:
                 self.stage, self.started = 'run', time.monotonic()
-                self.docker('run', '--rm', '--privileged', '--name', self.folder.name,
+                self.docker('run', '--rm', '--privileged', '--init', '--name', self.folder.name,
                             '-e', 'PYTHONDONTWRITEBYTECODE=1', '-e', 'PYTHONUNBUFFERED=1',
                             '-v', f'{HERE}:/work:ro', '-v', f'{self.folder}:/out', '-w', '/work',
                             'cartoswap-netem', 'unshare', '--net', 'python', 'verify_client.py',
